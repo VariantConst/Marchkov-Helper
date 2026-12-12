@@ -2,6 +2,19 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:marchkov_helper/services/version_service.dart';
 
 void main() {
+  test('3.2.0 is offered to 3.1.9 but not to 3.2.0', () {
+    final latest = VersionService.androidVersion({
+      'tag_name': 'v3.2.0',
+      'draft': false,
+      'prerelease': false,
+      'assets': [
+        {'name': 'marchkov-helper-v3.2.0.apk', 'state': 'uploaded'}
+      ],
+    });
+    expect(VersionService.isNewer(latest!, '3.1.9'), isTrue);
+    expect(VersionService.isNewer(latest, '3.2.0'), isFalse);
+  });
+
   test('an older or equal version never prompts an update', () {
     expect(VersionService.isNewer('2.3.5', '3.1.8'), isFalse);
     expect(VersionService.isNewer('3.1.9', '3.1.9'), isFalse);

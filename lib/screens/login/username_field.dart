@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'autofill_menu.dart';
 
 class UsernameField extends StatelessWidget {
   final FormFieldSetter<String> onSaved;
@@ -11,6 +12,7 @@ class UsernameField extends StatelessWidget {
     final theme = Theme.of(context);
 
     return TextFormField(
+      contextMenuBuilder: loginContextMenu,
       autofillHints: const [AutofillHints.username],
       autocorrect: false,
       decoration: InputDecoration(

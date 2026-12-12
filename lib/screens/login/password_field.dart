@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'autofill_menu.dart';
 
 class PasswordField extends StatefulWidget {
   final FormFieldSetter<String> onSaved;
@@ -19,6 +20,7 @@ class PasswordFieldState extends State<PasswordField> {
     final theme = Theme.of(context);
 
     return TextFormField(
+      contextMenuBuilder: loginContextMenu,
       autofillHints: const [AutofillHints.password],
       keyboardType: TextInputType.visiblePassword,
       autocorrect: false,
