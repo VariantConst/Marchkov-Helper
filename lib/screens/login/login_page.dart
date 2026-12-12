@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
+import 'package:url_launcher/url_launcher.dart';
 import '../../providers/auth_provider.dart';
 import '../../models/auth_challenge.dart';
 import './username_field.dart';
@@ -78,15 +80,23 @@ class LoginPageState extends State<LoginPage> {
                       textAlign: TextAlign.center,
                     ),
                     SizedBox(height: 30),
-                    UsernameField(
-                      onSaved: (value) => _username = value!,
-                      validator: (value) =>
-                          value!.isEmpty ? '请输入学号/职工号/手机号' : null,
-                    ),
-                    SizedBox(height: 20),
-                    PasswordField(
-                      onSaved: (value) => _password = value!,
-                      validator: (value) => value!.isEmpty ? '请输入密码' : null,
+                    AutofillGroup(
+                      onDisposeAction: AutofillContextAction.cancel,
+                      child: Column(
+                        children: [
+                          UsernameField(
+                            onSaved: (value) => _username = value!,
+                            validator: (value) =>
+                                value!.isEmpty ? '请输入学号/职工号/手机号' : null,
+                          ),
+                          SizedBox(height: 20),
+                          PasswordField(
+                            onSaved: (value) => _password = value!,
+                            validator: (value) =>
+                                value!.isEmpty ? '请输入密码' : null,
+                          ),
+                        ],
+                      ),
                     ),
                     SizedBox(height: 20),
                     AnimatedTermsCheckbox(
@@ -142,6 +152,12 @@ class LoginPageState extends State<LoginPage> {
                               ),
                       ),
                     ),
+                    SizedBox(height: 12),
+                    TextButton.icon(
+                      onPressed: _isLoggingIn ? null : _openOfficialBooking,
+                      icon: Icon(Icons.open_in_new),
+                      label: Text('在浏览器打开北大班车预约'),
+                    ),
                   ],
                 ),
               ),
@@ -150,6 +166,20 @@ class LoginPageState extends State<LoginPage> {
         ),
       ),
     );
+  }
+
+  Future<void> _openOfficialBooking() async {
+    final uri = Uri.https('process.pku.edu.cn', '/v2/reserve/special_info', {
+      'id': '4',
+    });
+    try {
+      if (await launchUrl(uri, mode: LaunchMode.externalApplication)) return;
+    } on PlatformException {
+      // Some Android browsers throw instead of returning false.
+    }
+    if (mounted) {
+      showErrorDialog(context, '无法打开浏览器，请从北大办事大厅进入班车预约');
+    }
   }
 
   Future<void> _login() async {
@@ -184,6 +214,7 @@ class LoginPageState extends State<LoginPage> {
         verification: verification,
       );
       if (mounted) {
+        TextInput.finishAutofillContext();
         Navigator.of(context)
             .pushReplacement(MaterialPageRoute(builder: (_) => MainPage()));
       }

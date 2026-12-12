@@ -19,6 +19,12 @@ class PasswordFieldState extends State<PasswordField> {
     final theme = Theme.of(context);
 
     return TextFormField(
+      autofillHints: const [AutofillHints.password],
+      keyboardType: TextInputType.visiblePassword,
+      autocorrect: false,
+      enableSuggestions: false,
+      smartDashesType: SmartDashesType.disabled,
+      smartQuotesType: SmartQuotesType.disabled,
       decoration: InputDecoration(
         labelText: '密码',
         hintText: '请输入您的密码',

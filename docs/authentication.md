@@ -5,16 +5,37 @@ WProc 建立预约会话。IAAA 在 2025 年 12 月更新了网页登录流程�
 必须保留同一登录会话、使用服务器公钥加密密码，并处理短信、邮件或 OTP
 二次认证。
 
+## Android 排查和验收记录（2026-12-13）
+
+- [x] 核对上游最新标签。当前基线为 `v3.1.7`（`7ddc6ba`），与上游一致。
+  `v3.1.6` 至 `v3.1.7` 的认证服务相同。相比 `v2.3.5`，CAS 登录后的目标
+  从 `/v2/reserve/` 改为 `/v2/site/index`，并增加了二次验证处理。
+- [x] 对照 WProc 无痕登录。网页与原生入口一致，网页无二次验证并成功进入首页。
+  HAR 只含 XHR，三组初始化请求分属三个页面，提交登录的页面只获取了一次公钥。
+  网页提交的 `keyVersion` 与公开公钥接口的 `version` 一致，原生旧版漏传该字段。
+- [x] MuMu 测试包在补传版本后仍有一次账号校验失败，先收到 `E07`，继续提交后
+  又收到 `E01`。核对账号后，IAAA 登录成功，CAS 返回 302 后到达 200，
+  班车列表接口返回业务码 0，凭据保存成功。未单独验证漏传版本是否足以触发拒绝。
+- [x] 候选版收到 `E07` 时停止登录并提示核对账号，单元测试覆盖这一分支。
+- [x] 已验证 Android 能打开官方预约网页。
+  网页入口 `process.pku.edu.cn/v2/reserve/special_info?id=4` 通过外部浏览器打开，
+  浏览器会话独立。到达 WProc 的 `hallView?id=1` 仅验证页面落点。
+- [x] 检查密码存储及迁移，见[本地数据](local-storage.md)。保留系统安全存储。
+- [ ] 评估会话 Cookie 加密、过期和退出清理，验证升级后旧会话的处理。
+- [x] 将账号和密码标记为同一组自动填充字段，成功登录后才提交保存提示。
+- [ ] 在启用了 Android 自动填充服务的设备上验证账号与密码分别填入、
+  失败时不提示保存、成功后可再次填充。另行验证网站凭据与正式签名应用的关联。
+
 ## 登录接口
 
 | 顺序 | 方法 | 接口 | 用途 |
 | --- | --- | --- | --- |
 | 1 | `GET` | `https://iaaa.pku.edu.cn/iaaa/oauth.jsp` | 建立 IAAA 会话并取得 `JSESSIONID` |
 | 2 | `GET` | `/iaaa/isShowCode.do` | 检查是否需要图形验证码 |
-| 3 | `GET` | `/iaaa/getPublicKey.do` | 获取 RSA 公钥 |
+| 3 | `GET` | `/iaaa/getPublicKey.do` | 同时获取 RSA 公钥和版本 `version` |
 | 4 | `GET` | `/iaaa/isMobileAuthen.do` | 查询账号当前是否需要 SMS、邮件或 OTP |
 | 5 | `GET` | `/iaaa/sendSMSCode.do` | 用户确认后发送短信或邮件验证码 |
-| 6 | `POST` | `/iaaa/oauthlogin.do` | 提交 RSA 加密后的密码和可选验证码 |
+| 6 | `POST` | `/iaaa/oauthlogin.do` | 提交 RSA 密文、同一公钥的 `keyVersion` 和可选验证码 |
 | 7 | `GET` | `https://wproc.pku.edu.cn/site/login/cas-login` | 用 IAAA 返回的 `token` 建立 WProc 会话 |
 | 8 | `GET` | `/site/reservation/list-page` | 验证 WProc 会话并读取班车数据 |
 

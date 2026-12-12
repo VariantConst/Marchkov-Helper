@@ -11,6 +11,8 @@ class UsernameField extends StatelessWidget {
     final theme = Theme.of(context);
 
     return TextFormField(
+      autofillHints: const [AutofillHints.username],
+      autocorrect: false,
       decoration: InputDecoration(
         labelText: '学号/职工号/手机号',
         hintText: '请输入您的账号',

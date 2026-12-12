@@ -1,9 +1,11 @@
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:marchkov_helper/models/auth_challenge.dart';
 import 'package:marchkov_helper/models/auth_exception.dart';
 import 'package:marchkov_helper/services/auth_service.dart';
+import 'package:marchkov_helper/utils/auth_diagnostics.dart';
 import 'package:marchkov_helper/utils/iaaa_response_parser.dart';
 
 const _testPublicKey = '''
@@ -19,6 +21,48 @@ DQIDAQAB
 ''';
 
 void main() {
+  test('keeps each public key paired with its exact server version', () {
+    final response = {'success': true, 'key': _testPublicKey};
+    expect(parseIaaaKey(response), isNull);
+    expect(parseIaaaKey({...response, 'version': ' '}), isNull);
+    expect(parseIaaaKey({...response, 'version': '007'}),
+        (pem: _testPublicKey, version: '007'));
+    expect(parseIaaaKey({...response, 'version': '008'})?.version, '008');
+  });
+
+  test('diagnostics distinguish challenge failures and only emit safe fields',
+      () {
+    final lines = <String?>[];
+    final original = debugPrint;
+    addTearDown(() => debugPrint = original);
+    debugPrint = (message, {wrapWidth}) => lines.add(message);
+    for (final json in <Map<String, dynamic>>[
+      {
+        'success': false,
+        'errors': {'code': 'E07', 'msg': 'PRIVATE'}
+      },
+      {'success': '1', 'isMobileAuthen': false},
+      {'success': true},
+      {'success': true, 'isMobileAuthen': 'PRIVATE'},
+      {'success': true, 'isMobileAuthen': true, 'authenMode': 'PRIVATE'},
+    ]) {
+      reportChallenge(json, AuthChallenge.fromIaaaResponse(json));
+    }
+    AuthStage.iaaa.report(AuthResult.rejected, http: 200, code: 'E01');
+    AuthStage.iaaa.report(AuthResult.rejected, http: 200, code: 'E01\nPRIVATE');
+    AuthStage.wproc.report(AuthResult.ok, http: 200, code: 0);
+    expect(lines, [
+      'MH_AUTH stage=challenge result=lookupFailed http=200 code=E07',
+      'MH_AUTH stage=challenge result=none http=200 code=-',
+      'MH_AUTH stage=challenge result=invalidResponse http=200 code=-',
+      'MH_AUTH stage=challenge result=invalidResponse http=200 code=-',
+      'MH_AUTH stage=challenge result=unsupported http=200 code=-',
+      'MH_AUTH stage=iaaa result=rejected http=200 code=E01',
+      'MH_AUTH stage=iaaa result=rejected http=200 code=other',
+      'MH_AUTH stage=wproc result=ok http=200 code=0',
+    ]);
+  });
+
   group('IAAA challenge parsing', () {
     test('detects SMS verification and trusted-device support', () {
       final challenge = AuthChallenge.fromIaaaResponse({
@@ -45,13 +89,19 @@ void main() {
       expect(challenge.type, AuthVerificationType.otp);
     });
 
-    test('treats failed capability lookup as no challenge', () {
-      final challenge = AuthChallenge.fromIaaaResponse({
-        'success': false,
-        'errors': {'code': 'E07'},
-      });
-
-      expect(challenge.type, AuthVerificationType.none);
+    test('stops on account rejection before submitting a password', () {
+      expect(
+        () => AuthService.checkChallenge({
+          'success': false,
+          'errors': {'code': 'E07'},
+        }),
+        throwsA(isA<AuthException>().having((e) => e.code, 'code', 'E07')),
+      );
+      expect(
+        AuthService.checkChallenge({'success': true, 'isMobileAuthen': false})
+            .type,
+        AuthVerificationType.none,
+      );
     });
   });
 

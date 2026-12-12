@@ -23,11 +23,11 @@ class AuthChallenge {
   bool get requiresVerification => type != AuthVerificationType.none;
 
   factory AuthChallenge.fromIaaaResponse(Map<String, dynamic> json) {
-    if (!_asBool(json['success'])) {
+    if (!iaaaFlag(json['success'])) {
       return const AuthChallenge.none();
     }
 
-    if (!_asBool(json['isMobileAuthen'])) {
+    if (!iaaaFlag(json['isMobileAuthen'])) {
       return const AuthChallenge.none();
     }
 
@@ -40,8 +40,8 @@ class AuthChallenge {
 
     return AuthChallenge(
       type: type,
-      canRememberDevice: _asBool(json['isUnuAuth']),
-      emailVerification: _asBool(json['emailSuitable']),
+      canRememberDevice: iaaaFlag(json['isUnuAuth']),
+      emailVerification: iaaaFlag(json['emailSuitable']),
     );
   }
 }
@@ -58,7 +58,7 @@ class AuthVerification {
   });
 }
 
-bool _asBool(dynamic value) {
+bool iaaaFlag(dynamic value) {
   if (value is bool) {
     return value;
   }
