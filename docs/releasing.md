@@ -45,9 +45,9 @@ MARCHKOV_KEY_PASSWORD
 指纹。工作流会将其临时解码到 Runner，先检查 keystore 证书，再构建 APK，并对
 最终 APK 再检查一次相同指纹。任何 Secret 缺失或指纹不匹配都会阻止 Release。
 
-工作流发布成功后，还需确认 `https://shuttle.variantconst.com/api/version` 和
-`https://shuttle.variantconst.com/api/android_url` 已指向新版本；该站点的当前
-源码与部署配置不在本仓库的 `main` 分支中。
+Android 从 3.1.9 起读取 GitHub 最新正式 Release。发布后需确认
+`/repos/VariantConst/Marchkov-Helper/releases/latest` 返回本次标签，且包含
+已上传的 `marchkov-helper-vX.Y.Z.apk`。旧版所用的官网接口由站点独立维护。
 
 ## 发布检查
 

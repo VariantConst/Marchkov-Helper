@@ -1,3 +1,4 @@
+import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../../services/version_service.dart'; // 添加此行
@@ -21,7 +22,8 @@ class AboutPageState extends State<AboutPage> {
   }
 
   void _getCurrentVersion() async {
-    String version = await _versionService.getCurrentVersion(); // 修改此行
+    final version = await _versionService.getCurrentVersion();
+    if (!mounted) return;
     setState(() {
       _currentVersion = version;
     });
@@ -35,11 +37,16 @@ class AboutPageState extends State<AboutPage> {
     });
 
     try {
-      String? latestVersion = await _versionService.getLatestVersion(); // 修改此行
+      final latestVersion = await _versionService.getLatestVersion();
       if (!mounted) return;
 
-      if (latestVersion != null && latestVersion != _currentVersion) {
-        if (!mounted) return;
+      if (latestVersion == null || _currentVersion.isEmpty) {
+        _showSnackBar(
+          icon: Icons.error_outline,
+          message: '暂时无法检查更新，请稍后重试',
+          isError: true,
+        );
+      } else if (VersionService.isNewer(latestVersion, _currentVersion)) {
         showDialog(
           context: context,
           builder: (context) => AlertDialog(
@@ -49,10 +56,8 @@ class AboutPageState extends State<AboutPage> {
               TextButton(
                 onPressed: () async {
                   Navigator.of(context).pop();
-                  String? url = await _versionService.getUpdateURL(); // 修改此行
-                  if (url != null) {
-                    await _launchUpdateURL(url); // 修改此行
-                  }
+                  await _launchUpdateURL(
+                      VersionService.updateURL(latestVersion));
                 },
                 child: Text('更新'),
               ),
@@ -63,8 +68,7 @@ class AboutPageState extends State<AboutPage> {
             ],
           ),
         );
-      } else if (latestVersion != null) {
-        if (!mounted) return;
+      } else {
         _showSnackBar(
           icon: Icons.check_circle_outline,
           message: '当前已是最新版本',
@@ -152,20 +156,21 @@ class AboutPageState extends State<AboutPage> {
   }
 
   void _visitWebsite() async {
-    const url = 'https://shuttle.variantconst.com';
+    final url =
+        Platform.isAndroid ? VersionService.releases : VersionService.website;
     if (!await launchUrl(Uri.parse(url),
         mode: LaunchMode.externalApplication)) {
       if (!mounted) return;
       _showSnackBar(
         icon: Icons.error_outline,
-        message: '无法打开官网链接',
+        message: '无法打开下载页面',
         isError: true,
       );
     }
   }
 
   void _launchSupportURL() async {
-    const url = 'https://github.com/VariantConst/3-2-1-Marchkov/';
+    const url = VersionService.repository;
     if (!await launchUrl(Uri.parse(url),
         mode: LaunchMode.externalApplication)) {
       if (!mounted) return;
@@ -284,17 +289,18 @@ class AboutPageState extends State<AboutPage> {
                     Divider(height: 1, indent: 56),
                     _buildListTile(
                       context,
-                      title: '访问官网',
-                      subtitle: '点击访问马池口官网',
+                      title: Platform.isAndroid ? '版本下载' : '访问官网',
+                      subtitle:
+                          Platform.isAndroid ? '查看 GitHub 最新正式版' : '点击访问马池口官网',
                       icon: Icons.language_outlined,
                       onTap: _visitWebsite,
                     ),
                     Divider(height: 1, indent: 56),
                     _buildListTile(
                       context,
-                      title: '支持我们',
-                      subtitle: '点击访问代码仓库',
-                      icon: Icons.favorite_outline,
+                      title: '代码仓库',
+                      subtitle: VersionService.project,
+                      icon: Icons.code,
                       onTap: _launchSupportURL,
                     ),
                   ],

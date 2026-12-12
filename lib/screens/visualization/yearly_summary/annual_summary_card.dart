@@ -6,6 +6,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 import '../../../models/ride_info.dart';
+import '../../../services/version_service.dart';
 import 'summary_violation_pie_chart.dart';
 import 'summary_monthly_bar_chart.dart';
 import 'random_percentage_widget.dart';
@@ -492,7 +493,9 @@ class _AnnualSummaryCardState extends State<AnnualSummaryCard> {
                                   ],
                                 ),
                                 child: QrImageView(
-                                  data: 'https://shuttle.variantconst.com',
+                                  data: Platform.isAndroid
+                                      ? VersionService.releases
+                                      : VersionService.website,
                                   version: QrVersions.auto,
                                   size: 140.0,
                                   padding: EdgeInsets.all(10),

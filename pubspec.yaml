@@ -16,7 +16,7 @@ publish_to: "none" # Remove this line if you wish to publish to pub.dev
 # https://developer.apple.com/library/archive/documentation/General/Reference/InfoPlistKeyReference/Articles/CoreFoundationKeys.html
 # In Windows, build-name is used as the major, minor, and patch parts
 # of the product and file versions while build-number is used as the build suffix.
-version: 3.1.8+5
+version: 3.1.9+6
 
 environment:
   sdk: ">=3.6.0 <4.0.0"
@@ -34,6 +34,7 @@ dependencies:
   cupertino_icons: ^1.0.8
   provider: ^6.0.0
   http: ^1.2.2
+  pub_semver: ^2.1.5
   encrypt: ^5.0.3
   pointycastle: ^3.9.1
   shared_preferences: ^2.2.0

@@ -143,7 +143,7 @@ class MainPageState extends State<MainPage> {
       if (skipVersion == latestVersion) return;
 
       // 比较版本号
-      if (latestVersion != currentVersion) {
+      if (VersionService.isNewer(latestVersion, currentVersion)) {
         if (!mounted) return;
         showDialog(
           context: context,
@@ -174,7 +174,7 @@ class MainPageState extends State<MainPage> {
                 onPressed: () async {
                   Navigator.of(context).pop();
                   await launchUrl(
-                    Uri.parse('https://shuttle.variantconst.com'),
+                    Uri.parse(VersionService.updateURL(latestVersion)),
                     mode: LaunchMode.externalApplication,
                   );
                 },
