@@ -30,7 +30,7 @@ class LoginPageState extends State<LoginPage> {
           title: Text('用户须知'),
           content: SingleChildScrollView(
             child: Text(
-              '我们将采集随机生成的安装标识、版本号及设备类型，用于统计每日活跃用户数。您的用户名和密码只会保存在您的设备上，不会上传至统计服务器。',
+              '打开预约页时，应用会向我们的统计服务发送随机生成的安装标识、应用版本和设备平台。每天成功上报一次，用于统计活跃安装数、平台和版本分布。安装标识可关联同一次安装在不同日期的活动。统计请求不包含学号、密码或预约内容。',
             ),
           ),
           actions: <Widget>[

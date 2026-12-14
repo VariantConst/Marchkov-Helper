@@ -60,3 +60,29 @@ Android 从 3.1.9 起读取 GitHub 最新正式 Release。发布后需确认
 
 如果历史私钥已经丢失，只能更换应用标识并作为新应用发布；不能从已有 APK
 或证书指纹恢复私钥。
+
+# 发布 iOS 版本
+
+正式发布前，在同一个提交中更新 `pubspec.yaml` 的版本和构建号，并用简体中文写好
+`ci/ios/whats-new/<版本号>.txt`，例如 `ci/ios/whats-new/3.2.1.txt`。
+版本和构建号均应递增。更新统计、加密、发行地区或审核登录方式时，同步核实 Apple 的申报和审核信息。
+
+将提交合入 main，按上文推送正式版本标签。Android Release 成功创建带 APK 的正式 Release 后，
+iOS App Store 会从 main 启动，确认标签指向本仓库 main 历史上的同一提交。
+它会测试、归档、签名并上传，等待 Apple 处理构建，再填写更新说明、选择构建、
+提交审核并设置为通过后自动发布。普通推送和 PR 不触发上架。
+发布使用 Flutter 3.50.3 和单独的 ci/ios/pubspec.lock，Android 沿用原有依赖锁。
+升级 Flutter 依赖时用相应版本的 SDK 同步两份锁文件。
+
+## 验证和重试
+
+- GitHub Actions 中手动选择 iOS App Store，在 main 运行默认 check 可验证签名和 Apple 只读访问。不会上传或提交审核。
+- 发布中断时选择 publish，输入已发布的正式标签。缺失更新说明可先在 main 补齐。
+  已上传的同版本同构建号会复用，已送审的同一构建会跳过。
+- 审核队列中有其他项目、法国重新开放、Apple 要求新协议或有新合规要求时，先处理对应事项。
+  发布脚本延续 3.2.0 的加密声明，前提是加密用途和实现仍然一致。
+- app-store 环境只允许 main 分支。ASC_KEY_ID、ASC_ISSUER_ID、ASC_PRIVATE_KEY
+  用于 App Store Connect，IOS_P12、IOS_P12_PASSWORD、IOS_PROFILE 用于离线签名。
+  证书包和描述文件存为 Base64，Apple 私钥使用原始 PEM。凭据不得提交或打印到日志。
+- 证书和描述文件需在 2027 年 12 月 14 日前续期。更换描述文件时同步更新
+  ci/ios/ExportOptions.plist 中的名称，然后运行 check。

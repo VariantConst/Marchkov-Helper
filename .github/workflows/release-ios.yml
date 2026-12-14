@@ -1,0 +1,89 @@
+name: iOS App Store
+on:
+  # Releases created using GITHUB_TOKEN do not fire another release event.
+  workflow_run:
+    workflows: ["Android Release"]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      mode:
+        type: choice
+        description: "check signs main without uploading. publish retries an existing stable release."
+        options: [check, publish]
+        default: check
+        required: true
+      tag:
+        description: "Stable tag for publish, e.g. v3.2.1"
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: marchkov-app-store
+  cancel-in-progress: false
+
+jobs:
+  release:
+    if: >-
+      github.repository == 'VariantConst/Marchkov-Helper' &&
+      github.ref == 'refs/heads/main' &&
+      (github.event_name == 'workflow_dispatch' ||
+       (github.event.workflow_run.conclusion == 'success' &&
+        github.event.workflow_run.head_repository.full_name == github.repository &&
+        (github.event.workflow_run.event == 'push' || github.event.workflow_run.event == 'workflow_dispatch')))
+    runs-on: macos-26
+    timeout-minutes: 75
+    environment: app-store
+    env:
+      MODE: ${{ github.event_name == 'workflow_run' && 'publish' || inputs.mode }}
+    steps:
+      - name: Check out trusted release scripts
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify source, release and version
+        id: source
+        env:
+          SOURCE_REPO: ${{ github.event.workflow_run.head_repository.full_name }}
+          SOURCE_BRANCH: ${{ github.event.workflow_run.head_branch }}
+          SOURCE_EVENT: ${{ github.event.workflow_run.event }}
+          SOURCE_SHA: ${{ github.event.workflow_run.head_sha }}
+          INPUT_TAG: ${{ inputs.tag }}
+          GH_TOKEN: ${{ github.token }}
+        run: bash ci/ios/resolve.sh
+      - name: Check out the verified source
+        run: |
+          git checkout --detach "${{ steps.source.outputs.sha }}"
+          git restore --source="$GITHUB_SHA" -- ci/ios/resolve.sh ci/ios/build.sh ci/ios/run.sh ci/ios/store.py ci/ios/ExportOptions.plist
+          notes="ci/ios/whats-new/${{ steps.source.outputs.version }}.txt"
+          if [[ ! -f "$notes" ]] && git cat-file -e "$GITHUB_SHA:$notes" 2>/dev/null; then
+            git restore --source="$GITHUB_SHA" -- "$notes"
+          fi
+          if [[ "$MODE" == publish && ! -s "$notes" ]]; then
+            echo "::error::Add $notes to main with the App Store update text and retry publish."
+            exit 1
+          fi
+      - name: Install Flutter
+        uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2
+        with:
+          channel: stable
+          flutter-version: 3.50.3
+          cache: false
+      - name: Test and archive without signing credentials
+        env:
+          VERSION: ${{ steps.source.outputs.version }}
+          NUMBER: ${{ steps.source.outputs.number }}
+        run: bash ci/ios/build.sh
+      - name: Sign, verify and deliver
+        env:
+          VERSION: ${{ steps.source.outputs.version }}
+          NUMBER: ${{ steps.source.outputs.number }}
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_PRIVATE_KEY: ${{ secrets.ASC_PRIVATE_KEY }}
+          IOS_P12: ${{ secrets.IOS_P12 }}
+          IOS_P12_PASSWORD: ${{ secrets.IOS_P12_PASSWORD }}
+          IOS_PROFILE: ${{ secrets.IOS_PROFILE }}
+        run: bash ci/ios/run.sh
