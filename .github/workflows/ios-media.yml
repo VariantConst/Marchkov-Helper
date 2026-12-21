@@ -1,0 +1,42 @@
+name: App Store media
+on:
+  workflow_dispatch:
+    inputs:
+      action:
+        description: Inspect live placements or apply the checked-in media for this build
+        type: choice
+        options: [inspect, publish]
+        default: inspect
+        required: true
+
+permissions:
+  contents: read
+concurrency:
+  group: marchkov-app-store
+  cancel-in-progress: false
+
+jobs:
+  media:
+    if: github.repository == 'VariantConst/Marchkov-Helper' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    environment: app-store
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Verify App Store version and manage zh-Hans screenshots and previews
+        env:
+          ACTION: ${{ inputs.action }}
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_PRIVATE_KEY: ${{ secrets.ASC_PRIVATE_KEY }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          export ASC_KEY_PATH="$(mktemp "$RUNNER_TEMP/media.XXXXXXXX")"
+          trap 'rm -f "$ASC_KEY_PATH"' EXIT
+          printf '%s\n' "$ASC_PRIVATE_KEY" > "$ASC_KEY_PATH"
+          unset ASC_PRIVATE_KEY
+          python3 -I -u -c 'import sys; sys.path.insert(0, "ci/ios"); import media; media.main()'
