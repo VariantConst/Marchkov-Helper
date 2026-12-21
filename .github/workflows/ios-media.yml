@@ -5,7 +5,7 @@ on:
       action:
         description: Inspect, prepare assets in the library, or place them on an editable version
         type: choice
-        options: [inspect, prepare, publish]
+        options: [inspect, prepare, publish, requeue-330]
         default: inspect
         required: true
 

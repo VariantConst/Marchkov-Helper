@@ -218,6 +218,63 @@ def publish(loc, prepared, inherited):
 
 
 
+def requeue(loc, library):
+    # Single-use migration, scoped to the initial 3.3.0 review, never its replacement.
+    original = 'cb9f422f-90d6-41aa-a6ee-e7147e489047'
+    if (VERSION, NUMBER) != ('3.3.0', '8'):
+        raise RuntimeError('Unexpected build')
+    store.check_compliance()
+    assets, inherited = prepare(loc, library)
+    version = store.version_info(VERSION)
+    build = store.wait_for_build(VERSION, NUMBER)
+    if (version['attributes']['releaseType'] != 'AFTER_APPROVAL' or
+            build['attributes']['usesNonExemptEncryption'] is not False):
+        raise RuntimeError('Submission settings changed')
+    item = store.ref('appStoreVersions', version['id'])
+    surface, state = target()
+    if surface != loc:
+        raise RuntimeError('Localization changed')
+    if state == 'WAITING_FOR_REVIEW':
+        reviews = store.api(f'apps/{store.APP}/reviewSubmissions', **{
+            'filter[platform]': 'IOS', 'filter[state]': 'WAITING_FOR_REVIEW'})
+        if [row['id'] for row in reviews] != [original]:
+            raise RuntimeError('Original review no longer waiting')
+        contents = store.api(f'reviewSubmissions/{original}/items', include='appStoreVersion', limit=200)
+        if (len(contents) != 1 or
+                contents[0]['relationships'].get('appStoreVersion', {}).get('data') != item):
+            raise RuntimeError('Unexpected review contents')
+        rows = placements(loc)
+        if (len(rows) != 10 or len(inherited) != 10 or
+                any((r['attributes']['placementGroup'], linked(r)) not in inherited for r in rows)):
+            raise RuntimeError('Page no longer matches original submission')
+        print('Verified original review contains only 3.3.0 (8)')
+        result = store.write('reviewSubmissions', original, attrs={'canceled': True})
+        print('Canceled original review', result['attributes']['state'])
+        for _ in range(90):
+            state = store.version_info(VERSION)['attributes']['appStoreState']
+            if state in EDITABLE:
+                break
+            time.sleep(5)
+    if state not in EDITABLE or target()[0] != loc:
+        raise RuntimeError('Version not editable')
+    publish(loc, assets, inherited)
+    current = placements(loc)
+    if len(current) != 16 or any(
+            [linked(p) for p in group_rows(current, group)] != [a['id'] for a in desired]
+            for group, desired in assets.items()):
+        raise RuntimeError('Full media comparison failed')
+    print('Verified 15 screenshots and 1 preview, submitting existing build')
+    store.submit(version['id'], build['id'])
+    target()
+    after = placements(loc)
+    print('Placements', Counter((p['attributes']['placementGroup'], p['attributes']['placementType'],
+                                 p['attributes']['state']) for p in after))
+    if any([linked(r) for r in group_rows(after, g)] != [a['id'] for a in desired]
+           for g, desired in assets.items()):
+        raise RuntimeError('Recheck submitted media order')
+    print('Verified all submitted media')
+
+
 def main():
     loc, state = target()
     library = store.api('apps/' + store.APP + '/assetLibrary')['id']
@@ -237,6 +294,8 @@ def main():
     action = os.environ['ACTION']
     if action == 'prepare':
         prepare(loc, library)
+    elif action == 'requeue-330':
+        requeue(loc, library)
     elif action == 'publish':
         if state not in EDITABLE:
             raise RuntimeError('Version no longer editable')
