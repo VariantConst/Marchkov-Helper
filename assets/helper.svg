@@ -1,30 +1,10 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="1024" height="1024">
   <title>Marchkov Helper</title>
-  <defs>
-    <linearGradient id="sky" x1=".2" y1="0" x2=".68" y2="1">
-      <stop stop-color="#459dff"/><stop offset=".52" stop-color="#2464ed"/><stop offset="1" stop-color="#1738b9"/>
-    </linearGradient>
-    <linearGradient id="glass" x2=".25" y2="1">
-      <stop stop-color="#132276"/><stop offset="1" stop-color="#2454cc"/>
-    </linearGradient>
-    <linearGradient id="pearl" x2=".3" y2="1">
-      <stop stop-color="white"/><stop offset=".7" stop-color="#f9fcff"/><stop offset="1" stop-color="#d2e9ff"/>
-    </linearGradient>
-    <clipPath id="window"><rect x="50" y="66" width="156" height="96.5" rx="17"/></clipPath>
-  </defs>
-  <path fill="url(#sky)" d="M0 0H256V256H0Z"/>
-  <path fill="#132f9a" d="M52 196H82V216Q82 224 74 224H60Q52 224 52 216ZM174 196H204V216Q204 224 196 224H182Q174 224 174 216Z"/>
-  <path fill="url(#pearl)" d="M38 83Q38 44 77 39Q128 32 179 39Q218 44 218 83V187Q218 210 195 210H61Q38 210 38 187Z"/>
-  <rect x="100" y="47" width="56" height="9" rx="4.5" fill="#2146b4"/>
-  <g clip-path="url(#window)">
-    <path fill="url(#glass)" d="M50 66H206V163H50Z"/>
-    <path fill="#52e1ff" d="M119 81Q160 69 193 105L173 101Q191 113 202 139L181 129 196 166H141Z"/>
-    <path fill="#fff" d="M74 128 100 99Q103 90 116 84L112 71Q125 73 132 81Q169 88 180 165H113Q131 141 132 125Q122 135 106 132L92 144Q83 150 76 143Q69 137 74 128Z"/>
-    <path fill="#172e8e" d="M104 108Q107 99 118 100Q115 110 104 108Z"/>
-    <circle cx="83" cy="134" r="3" fill="#274ac2"/>
-  </g>
-  <g fill="#214cc7">
-    <circle cx="71" cy="185" r="11"/><circle cx="185" cy="185" r="11"/>
-    <rect x="101" y="181" width="54" height="8" rx="4"/>
-  </g>
+  <path fill="#FFFBF2" d="M0 0H256V256H0Z"/>
+  <path fill="#112741" d="M63 180H91V207C91 216 87 220 78 220H76C67 220 63 216 63 207ZM193 180H165V207C165 216 169 220 178 220H180C189 220 193 216 193 207Z"/>
+  <path fill="#112741" d="M42.6 136L44.4 100C46.65 55 63 37 115 37H141C193 37 209.35 55 211.6 100L214 148L205 168H50Z"/>
+  <path fill="#FFFBF2" d="M118 62C112 56 104 52 93 51Q93 60 98 67C90 71.5 85 81 67 93C50.5 104 63 127 81 116C97.2 106.1 113 117 125 93C122 118 95 138 42.6 136L66 170H204L214 148C173 119 174 60 118 62Z"/>
+  <path fill="#F2B354" d="M42.6 136C99 187 157 91 214 148L215 168C216.2 191 206 201 181 202Q128 204.12 75 202C50 201 39.8 191 41 168Z"/>
+  <circle fill="#112741" cx="99" cy="82" r="5.1"/>
+  <path fill="#112741" d="M61 172C61 168 64 166 69 166H78C87 166 94 170 94 178C94 182 91 184 86 184H77C67 184 61 181 61 172ZM195 172C195 168 192 166 187 166H178C169 166 162 170 162 178C162 182 165 184 170 184H179C189 184 195 181 195 172Z"/>
 </svg>

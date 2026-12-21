@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="assets/helper.svg" width="80" height="80" alt="Marchkov Helper 班车图标">
+  <a href="https://shuttle.variantconst.com/"><img src="docs/mark.svg" width="96" height="96" alt="马池口班车助手官网"></a>
 </p>
 
 <h1 align="center">Marchkov Helper</h1>

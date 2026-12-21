@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- assets/helper.svg centered inside the adaptive icon safe area. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="362"
+    android:viewportHeight="362">
+    <group android:translateX="53" android:translateY="53">
+        <path android:fillColor="#112741"
+            android:pathData="M63 180H91V207C91 216 87 220 78 220H76C67 220 63 216 63 207ZM193 180H165V207C165 216 169 220 178 220H180C189 220 193 216 193 207Z" />
+        <path android:fillColor="#112741"
+            android:pathData="M42.6 136L44.4 100C46.65 55 63 37 115 37H141C193 37 209.35 55 211.6 100L214 148L205 168H50Z" />
+        <path android:fillColor="#FFFBF2"
+            android:pathData="M118 62C112 56 104 52 93 51Q93 60 98 67C90 71.5 85 81 67 93C50.5 104 63 127 81 116C97.2 106.1 113 117 125 93C122 118 95 138 42.6 136L66 170H204L214 148C173 119 174 60 118 62Z" />
+        <path android:fillColor="#F2B354"
+            android:pathData="M42.6 136C99 187 157 91 214 148L215 168C216.2 191 206 201 181 202Q128 204.12 75 202C50 201 39.8 191 41 168Z" />
+        <path android:fillColor="#112741"
+            android:pathData="M93.9 82a5.1,5.1 0,1 0 10.2,0a5.1,5.1 0,1 0 -10.2,0Z" />
+        <path android:fillColor="#112741"
+            android:pathData="M61 172C61 168 64 166 69 166H78C87 166 94 170 94 178C94 182 91 184 86 184H77C67 184 61 181 61 172ZM195 172C195 168 192 166 187 166H178C169 166 162 170 162 178C162 182 165 184 170 184H179C189 184 195 181 195 172Z" />
+    </group>
+</vector>
