@@ -3,9 +3,9 @@ on:
   workflow_dispatch:
     inputs:
       action:
-        description: Inspect live placements or apply the checked-in media for this build
+        description: Inspect, prepare assets in the library, or place them on an editable version
         type: choice
-        options: [inspect, publish]
+        options: [inspect, prepare, publish]
         default: inspect
         required: true
 

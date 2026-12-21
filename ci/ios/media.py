@@ -47,7 +47,7 @@ GROUPS = {
     'iphone': 'IPHONE_DYNAMIC_ISLAND_LARGE_PROFILE',
     'ipad': 'IPAD_13_PROFILE',
 }
-EDITABLE = {'WAITING_FOR_REVIEW', 'PREPARE_FOR_SUBMISSION', 'READY_FOR_REVIEW',
+EDITABLE = {'PREPARE_FOR_SUBMISSION', 'READY_FOR_REVIEW',
             'DEVELOPER_REJECTED'}
 READY = {'ACTIVE', 'PARENT_PREPARE_FOR_SUBMISSION', 'PARENT_READY_FOR_REVIEW',
          'PARENT_WAITING_FOR_REVIEW'}
@@ -180,7 +180,7 @@ def apply(loc, group, assets, inherited):
     print('Verified order', group, len(expected))
 
 
-def publish(loc, library):
+def prepare(loc, library):
     if (VERSION, NUMBER) != ('3.3.0', '8'):
         raise RuntimeError('Media not approved for this build')
     files = {}
@@ -188,11 +188,14 @@ def publish(loc, library):
         root = Path(__file__).parent / 'media' / VERSION / device
         screens = sorted(root.glob('*.png'))
         previews = sorted(root.glob('*.mp4'))
-        if len(screens) != (7 if device == 'duo' else 4) or len(previews) > int(device == 'duo'):
+        if len(screens) != (7 if device == 'duo' else 4) or len(previews) != int(device == 'duo'):
             raise RuntimeError('Unexpected media count')
         files[group] = previews + screens
     inherited = previous()
     print('Checked previous version', len(inherited), 'screenshots')
+    current = placements(loc)
+    print('Checked inherited screenshots', sum(
+        (r['attributes']['placementGroup'], linked(r)) in inherited for r in current))
     catalog = []
     for plural in ('images', 'videos'):
         catalog.extend(store.api(f'appAssetLibraries/{library}/{plural}',
@@ -202,7 +205,13 @@ def publish(loc, library):
                     for g, paths in files.items()}
         for group, assets in prepared.items():
             list(pool.map(ready, assets))
-            apply(loc, group, assets, inherited)
+            print('Ready assets', group, len(assets))
+    return prepared, inherited
+
+
+def publish(loc, prepared, inherited):
+    for group, assets in prepared.items():
+        apply(loc, group, assets, inherited)
     if previous() != inherited:
         raise RuntimeError('Previous version changed during update')
     print('Verified previous version unchanged')
@@ -225,10 +234,13 @@ def main():
         for display in entry['attributes'].get('displayClasses', []):
             if display['displayClassId'] in ('IPHONE_DUO', 'IPHONE_DYNAMIC_ISLAND_MEDIUM_DISPLAY', 'IPAD_13_DISPLAY'):
                 print('Size', display['displayClassId'], display.get('screenDimensions'))
-    if os.environ['ACTION'] == 'publish':
+    action = os.environ['ACTION']
+    if action == 'prepare':
+        prepare(loc, library)
+    elif action == 'publish':
         if state not in EDITABLE:
             raise RuntimeError('Version no longer editable')
-        publish(loc, library)
+        publish(loc, *prepare(loc, library))
         target()
         print('Placements', Counter((p['attributes']['placementGroup'], p['attributes']['placementType'],
                                      p['attributes']['state']) for p in placements(loc)))
