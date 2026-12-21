@@ -17,8 +17,36 @@ class RideHistoryService {
       throw Exception('未找到用户凭证');
     }
 
+    final account = _authProvider.username;
+    var ended = false;
+    void observeSession() {
+      if (!_authProvider.isLoggedIn || _authProvider.username != account) {
+        ended = true;
+      }
+    }
+
+    // Sign-out invalidates the session before clearing local caches.
+    // Observe both the provider and the persisted flag. Once ended, even a
+    // subsequent sign-in to the same account must not revive this fetch.
+    _authProvider.addListener(observeSession);
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      bool current() =>
+          !ended &&
+          _authProvider.isLoggedIn &&
+          _authProvider.username == account &&
+          prefs.getBool('isLoggedIn') == true;
+      if (!current()) return [];
+      return await _loadHistory(prefs, current);
+    } finally {
+      _authProvider.removeListener(observeSession);
+    }
+  }
+
+  Future<List<RideInfo>> _loadHistory(
+      SharedPreferences prefs, bool Function() current) async {
     // 获取缓存的预约历史
-    final cachedHistory = await _getCachedRideHistory();
+    final cachedHistory = _getCachedRideHistory(prefs);
     final lastFetchDate =
         cachedHistory?.lastFetchDate ?? DateTime.fromMillisecondsSinceEpoch(0);
     final cachedRides = cachedHistory?.rides ?? [];
@@ -41,6 +69,7 @@ class RideHistoryService {
     List<RideInfo> allNewRides = [];
     for (String url in urlStrings) {
       final rides = await _fetchRideHistory(url);
+      if (!current()) return [];
       allNewRides.addAll(rides);
     }
 
@@ -48,9 +77,11 @@ class RideHistoryService {
     final mergedRides = _mergeRides(cachedRides, allNewRides, lastFetchDate);
 
     // 更新缓存
-    await _updateCachedRideHistory(mergedRides, today);
+    // Keep the final check and the preference write in the same event turn.
+    if (!current()) return [];
+    await _updateCachedRideHistory(prefs, mergedRides, today);
 
-    return mergedRides;
+    return current() ? mergedRides : [];
   }
 
   Future<List<RideInfo>> _fetchRideHistory(String url) async {
@@ -76,8 +107,7 @@ class RideHistoryService {
     }
   }
 
-  Future<CachedRideHistory?> _getCachedRideHistory() async {
-    final prefs = await SharedPreferences.getInstance();
+  CachedRideHistory? _getCachedRideHistory(SharedPreferences prefs) {
     final data = prefs.getString('cachedRideHistory');
     if (data != null) {
       return CachedRideHistory.fromJson(json.decode(data));
@@ -85,11 +115,10 @@ class RideHistoryService {
     return null;
   }
 
-  Future<void> _updateCachedRideHistory(
+  Future<void> _updateCachedRideHistory(SharedPreferences prefs,
       List<RideInfo> rides, DateTime lastFetchDate) async {
     final cachedHistory =
         CachedRideHistory(lastFetchDate: lastFetchDate, rides: rides);
-    final prefs = await SharedPreferences.getInstance();
     await prefs.setString(
         'cachedRideHistory', json.encode(cachedHistory.toJson()));
   }

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -43,7 +44,11 @@ class AuthService extends ChangeNotifier {
   final http.Client _client;
   final HttpClient Function() _httpClientFactory;
   final CredentialStorage _credentialStorage;
-  late final Future<PersistCookieJar> _cookieJarFuture;
+  final Duration _requestTimeout;
+  final Future<PersistCookieJar> Function()? _cookieJarFactory;
+  // Resolve the platform directory only once a caller can handle failures.
+  late final Future<PersistCookieJar> _cookieJarFuture =
+      _cookieJarFactory?.call() ?? _createCookieJar();
 
   User? _user;
   String _loginResponse = '';
@@ -57,11 +62,12 @@ class AuthService extends ChangeNotifier {
     HttpClient Function()? httpClientFactory,
     Future<PersistCookieJar> Function()? cookieJarFactory,
     CredentialStorage? credentialStorage,
-  })  : _client = client ?? http.Client(),
+    Duration requestTimeout = const Duration(seconds: 15),
+  })  : _requestTimeout = requestTimeout,
+        _client = client ?? http.Client(),
         _httpClientFactory = httpClientFactory ?? HttpClient.new,
-        _credentialStorage = credentialStorage ?? CredentialStorage() {
-    _cookieJarFuture = cookieJarFactory?.call() ?? _createCookieJar();
-  }
+        _cookieJarFactory = cookieJarFactory,
+        _credentialStorage = credentialStorage ?? CredentialStorage();
 
   Future<PersistCookieJar> _createCookieJar() async {
     final appDocDir = await getApplicationDocumentsDirectory();
@@ -86,49 +92,54 @@ class AuthService extends ChangeNotifier {
   Future<AuthChallenge> prepareLogin(String username) async {
     final normalizedUsername = username.trim();
     if (normalizedUsername.isEmpty) {
-      throw const AuthException('请输入账号');
+      throw const AuthException.failure(AuthFailure.account);
     }
 
-    final cookieJar = await _cookieJarFuture;
-    await cookieJar.delete(_iaaaOrigin, true);
     _clearPreparedLogin();
-
-    final httpClient = _httpClientFactory();
     try {
+      final cookieJar = await _cookieJarFuture;
+      await cookieJar.delete(_iaaaOrigin, true);
+    } catch (_) {
+      throw const AuthException.failure(AuthFailure.storage);
+    }
+
+    HttpClient? httpClient;
+    try {
+      httpClient = _httpClientFactory();
       final page =
           await _send(httpClient, 'GET', _oauthPageUri, AuthStage.prepare);
       AuthStage.prepare.report(
           page.statusCode == 200 ? AuthResult.ok : AuthResult.failed,
           http: page.statusCode);
+      if (page.statusCode >= 400) throw page.failure;
 
       final captchaResponse = await _getJson(
         httpClient,
         Uri.parse('https://iaaa.pku.edu.cn/iaaa/isShowCode.do'),
         AuthStage.captcha,
-        'IAAA 验证码检查',
       );
+      final needsCaptcha = parseIaaaFlag(captchaResponse['success']);
+      if (needsCaptcha == null) {
+        AuthStage.captcha
+            .reportIaaa(AuthResult.invalidResponse, captchaResponse);
+        throw const AuthException.failure(AuthFailure.iaaa);
+      }
       AuthStage.captcha.reportIaaa(
-          captchaResponse['success'] == true
-              ? AuthResult.required
-              : AuthResult.none,
+          needsCaptcha ? AuthResult.required : AuthResult.none,
           captchaResponse);
-      if (captchaResponse['success'] == true) {
-        throw const AuthException(
-          '登录需要图形验证码，请先在 IAAA 网页完成一次登录后重试',
-          code: 'E03',
-        );
+      if (needsCaptcha) {
+        throw const AuthException.failure(AuthFailure.captcha);
       }
 
       final publicKeyResponse = await _getJson(
         httpClient,
         Uri.parse('https://iaaa.pku.edu.cn/iaaa/getPublicKey.do'),
         AuthStage.publicKey,
-        'IAAA 公钥请求',
       );
       final publicKey = parseIaaaKey(publicKeyResponse);
       if (publicKey == null) {
         AuthStage.publicKey.reportIaaa(AuthResult.failed, publicKeyResponse);
-        throw const AuthException('无法获取 IAAA 登录公钥，请稍后重试');
+        throw const AuthException.failure(AuthFailure.iaaa);
       }
       AuthStage.publicKey.reportIaaa(AuthResult.ok, publicKeyResponse);
 
@@ -145,18 +156,17 @@ class AuthService extends ChangeNotifier {
         httpClient,
         mobileAuthUri,
         AuthStage.challenge,
-        'IAAA 二次认证检查',
       );
 
       _preparedUsername = normalizedUsername;
       _preparedKey = publicKey;
       _preparedChallenge = checkChallenge(mobileAuthResponse);
       return _preparedChallenge;
-    } catch (_) {
+    } catch (error) {
       _clearPreparedLogin();
-      rethrow;
+      throw AuthException.fromError(error, fallback: AuthFailure.iaaa);
     } finally {
-      httpClient.close(force: true);
+      httpClient?.close(force: true);
     }
   }
 
@@ -164,12 +174,15 @@ class AuthService extends ChangeNotifier {
   static AuthChallenge checkChallenge(Map<String, dynamic> response) {
     final challenge = AuthChallenge.fromIaaaResponse(response);
     reportChallenge(response, challenge);
-    final errors = response['errors'];
-    if (!iaaaFlag(response['success']) &&
-        errors is Map &&
-        errors['code'] == 'E07') {
-      throw const AuthException('账号校验失败（E07），请核对账号是否与网页登录时一致。本次未提交密码。',
-          code: 'E07');
+    if (!iaaaFlag(response['success'])) {
+      throw AuthException.fromIaaaResponse(response);
+    }
+    // A malformed or unsupported challenge is distinct from an explicit
+    // indication that no additional verification is needed.
+    final mobile = parseIaaaFlag(response['isMobileAuthen']);
+    if (mobile == null) throw const AuthException.failure(AuthFailure.iaaa);
+    if (mobile && !challenge.requiresVerification) {
+      throw const AuthException.failure(AuthFailure.unsupported);
     }
     return challenge;
   }
@@ -177,11 +190,12 @@ class AuthService extends ChangeNotifier {
   Future<String> sendVerificationCode(String username) async {
     _ensurePreparedFor(username);
     if (_preparedChallenge.type != AuthVerificationType.sms) {
-      throw const AuthException('当前账号不需要短信或邮件验证码');
+      throw const AuthException.failure(AuthFailure.expired);
     }
 
-    final httpClient = _httpClientFactory();
+    HttpClient? httpClient;
     try {
+      httpClient = _httpClientFactory();
       final uri = Uri.https(
         'iaaa.pku.edu.cn',
         '/iaaa/sendSMSCode.do',
@@ -191,21 +205,17 @@ class AuthService extends ChangeNotifier {
           '_rand': _requestNonce(),
         },
       );
-      final json =
-          await _getJson(httpClient, uri, AuthStage.sendCode, '验证码发送请求');
+      final json = await _getJson(httpClient, uri, AuthStage.sendCode);
       AuthStage.sendCode.reportIaaa(
           json['success'] == true ? AuthResult.ok : AuthResult.failed, json);
       if (json['success'] != true) {
-        throw AuthException.fromIaaaResponse(json);
-      }
-
-      final target = json['mobileMask']?.toString().trim();
-      if (target != null && target.isNotEmpty) {
-        return '验证码已发送至 $target';
+        throw const AuthException.failure(AuthFailure.sendCode);
       }
       return _preparedChallenge.emailVerification ? '邮件验证码已发送' : '短信验证码已发送';
+    } catch (error) {
+      throw AuthException.fromError(error, fallback: AuthFailure.sendCode);
     } finally {
-      httpClient.close(force: true);
+      httpClient?.close(force: true);
     }
   }
 
@@ -220,8 +230,9 @@ class AuthService extends ChangeNotifier {
     }
     _validateVerification(verification);
 
-    final httpClient = _httpClientFactory();
+    HttpClient? httpClient;
     try {
+      httpClient = _httpClientFactory();
       final key = _preparedKey!;
       final String encryptedPassword;
       try {
@@ -252,7 +263,7 @@ class AuthService extends ChangeNotifier {
           'redirUrl': _wprocRedirectUrl,
         },
       );
-      final json = _decodeJson(response, 'IAAA 登录');
+      final json = _decodeJson(response);
       final String token;
       try {
         token = requireIaaaToken(json);
@@ -267,33 +278,29 @@ class AuthService extends ChangeNotifier {
       }
       AuthStage.iaaa.report(AuthResult.ok, http: response.statusCode);
 
-      await _fetchWprocCookies(httpClient, token);
-      await _validateWprocSession(httpClient);
+      try {
+        await _fetchWprocCookies(httpClient, token);
+        await _validateWprocSession(httpClient);
+      } catch (error) {
+        throw AuthException.fromError(error, fallback: AuthFailure.wproc);
+      }
 
-      _user = User(username: normalizedUsername, token: '');
-      _password = password;
-      _loginResponse = '登录成功';
       try {
         await _saveCredentials(normalizedUsername, password);
       } catch (_) {
         AuthStage.save.report(AuthResult.failed);
-        rethrow;
+        throw const AuthException.failure(AuthFailure.storage);
       }
       AuthStage.save.report(AuthResult.ok);
+      _user = User(username: normalizedUsername, token: '');
+      _password = password;
+      _loginResponse = '登录成功';
       _clearPreparedLogin();
       notifyListeners();
-    } on AuthException {
-      rethrow;
-    } on SocketException {
-      throw const AuthException('无法连接登录服务器，请检查网络后重试');
-    } on HandshakeException {
-      throw const AuthException('登录服务器的安全连接失败，请检查系统时间和网络');
-    } on FormatException {
-      throw const AuthException('登录服务器返回了无法识别的数据，请稍后重试');
     } catch (error) {
-      throw AuthException('登录失败：$error');
+      throw AuthException.fromError(error, fallback: AuthFailure.iaaa);
     } finally {
-      httpClient.close(force: true);
+      httpClient?.close(force: true);
     }
   }
 
@@ -325,18 +332,23 @@ class AuthService extends ChangeNotifier {
     );
 
     for (var redirectCount = 0; redirectCount < 5; redirectCount++) {
-      final response = await _send(httpClient, 'GET', uri, AuthStage.exchange);
+      // A WPROC redirect may lead back to IAAA. Attribute failures to
+      // the destination of this request, not to the start of the chain.
+      final stage =
+          uri.host == _iaaaOrigin.host ? AuthStage.iaaa : AuthStage.exchange;
+      final response = await _send(httpClient, 'GET', uri, stage);
       AuthStage.exchange.report(
           _isRedirect(response.statusCode)
               ? AuthResult.redirect
               : AuthResult.received,
           http: response.statusCode);
+      if (response.statusCode >= 400) throw response.failure;
       if (!_isRedirect(response.statusCode) || response.location == null) {
         return;
       }
       uri = uri.resolve(response.location!);
     }
-    throw const AuthException('WProc 登录跳转次数过多，请稍后重试');
+    throw const AuthException.failure(AuthFailure.wproc);
   }
 
   Future<void> _validateWprocSession(HttpClient httpClient) async {
@@ -355,15 +367,11 @@ class AuthService extends ChangeNotifier {
       },
     );
     final response = await _send(httpClient, 'GET', uri, AuthStage.wproc);
-    final json = _decodeJson(response, 'WProc 登录验证');
+    final json = _decodeJson(response);
     if (!isSuccessfulWprocResponse(json)) {
       AuthStage.wproc.report(AuthResult.rejected,
           http: response.statusCode, code: json['e']);
-      final message = json['m']?.toString();
-      throw AuthException(
-        message == null || message.isEmpty ? 'WProc 会话建立失败' : message,
-        code: json['e']?.toString(),
-      );
+      throw const AuthException.failure(AuthFailure.wproc);
     }
     AuthStage.wproc
         .report(AuthResult.ok, http: response.statusCode, code: json['e']);
@@ -373,27 +381,22 @@ class AuthService extends ChangeNotifier {
     HttpClient httpClient,
     Uri uri,
     AuthStage stage,
-    String context,
   ) async {
     final response = await _send(httpClient, 'GET', uri, stage);
-    return _decodeJson(response, context);
+    return _decodeJson(response);
   }
 
-  Map<String, dynamic> _decodeJson(_NetworkResponse response, String context) {
+  Map<String, dynamic> _decodeJson(_NetworkResponse response) {
     if (response.statusCode != HttpStatus.ok) {
       response.stage.report(AuthResult.failed, http: response.statusCode);
-      throw AuthException('$context失败，状态码 ${response.statusCode}');
+      throw response.failure;
     }
     try {
-      return requireJsonObject(jsonDecode(response.body), context);
-    } on FormatException {
+      return requireJsonObject(jsonDecode(response.body));
+    } catch (_) {
       response.stage
           .report(AuthResult.invalidResponse, http: response.statusCode);
-      throw AuthException('$context返回了非 JSON 数据');
-    } on AuthException {
-      response.stage
-          .report(AuthResult.invalidResponse, http: response.statusCode);
-      rethrow;
+      throw AuthException.failure(response.stage.failure);
     }
   }
 
@@ -404,22 +407,30 @@ class AuthService extends ChangeNotifier {
     AuthStage stage, {
     Map<String, String>? form,
   }) async {
+    // One deadline for the whole request. Time out the current await rather
+    // than a detached task that could later proceed to send or persist data.
+    final clock = Stopwatch()..start();
+    Future<T> step<T>(Future<T> Function() start) {
+      final left = _requestTimeout - clock.elapsed;
+      if (left <= Duration.zero) throw TimeoutException(null);
+      return start().timeout(left);
+    }
+
     int? status;
     try {
       if (uri.scheme != 'https' || !_allowedAuthHosts.contains(uri.host)) {
-        throw const AuthException('登录服务器返回了不安全的跳转地址');
+        throw AuthException.failure(stage.failure);
       }
 
-      final request = await httpClient.openUrl(method, uri);
+      final request = await step(() => httpClient.openUrl(method, uri));
       request.followRedirects = false;
       request.headers.set(HttpHeaders.userAgentHeader, _userAgent);
       request.headers.set(
         HttpHeaders.acceptHeader,
         'application/json, text/javascript, */*; q=0.01',
       );
-      request.cookies.addAll(
-        await (await _cookieJarFuture).loadForRequest(uri),
-      );
+      final jar = await step(() => _cookieJarFuture);
+      request.cookies.addAll(await step(() => jar.loadForRequest(uri)));
 
       if (form != null) {
         request.headers.contentType = ContentType(
@@ -428,10 +439,11 @@ class AuthService extends ChangeNotifier {
         request.write(Uri(queryParameters: form).query);
       }
 
-      final response = await request.close();
+      final response = await step(request.close);
       status = response.statusCode;
-      final responseBody = await response.transform(utf8.decoder).join();
-      await (await _cookieJarFuture).saveFromResponse(uri, response.cookies);
+      final responseBody =
+          await step(() => response.transform(utf8.decoder).join());
+      await step(() => jar.saveFromResponse(uri, response.cookies));
       return _NetworkResponse(
         stage: stage,
         statusCode: response.statusCode,
@@ -441,12 +453,12 @@ class AuthService extends ChangeNotifier {
     } catch (error) {
       stage.report(
           switch (error) {
-            SocketException() => AuthResult.network,
+            SocketException() || TimeoutException() => AuthResult.network,
             HandshakeException() => AuthResult.tls,
             _ => AuthResult.failed,
           },
           http: status);
-      rethrow;
+      throw AuthException.fromError(error, fallback: stage.failure);
     }
   }
 
@@ -457,16 +469,13 @@ class AuthService extends ChangeNotifier {
     if (verification == null ||
         verification.type != _preparedChallenge.type ||
         verification.code.trim().isEmpty) {
-      final label = _preparedChallenge.type == AuthVerificationType.sms
-          ? (_preparedChallenge.emailVerification ? '邮件验证码' : '短信验证码')
-          : '手机令牌';
-      throw AuthException('请输入$label');
+      throw const AuthException.failure(AuthFailure.verification);
     }
   }
 
   void _ensurePreparedFor(String username) {
     if (_preparedUsername != username.trim() || _preparedKey == null) {
-      throw const AuthException('登录会话已失效，请重新开始登录');
+      throw const AuthException.failure(AuthFailure.expired);
     }
   }
 
@@ -538,11 +547,25 @@ class AuthService extends ChangeNotifier {
   }
 }
 
+extension on AuthStage {
+  AuthFailure get failure => switch (this) {
+        AuthStage.exchange || AuthStage.wproc => AuthFailure.wproc,
+        AuthStage.sendCode => AuthFailure.sendCode,
+        _ => AuthFailure.iaaa,
+      };
+}
+
 class _NetworkResponse {
   final AuthStage stage;
   final int statusCode;
   final String body;
   final String? location;
+
+  AuthException get failure =>
+      AuthException.failure(statusCode == HttpStatus.requestTimeout ||
+              statusCode == HttpStatus.gatewayTimeout
+          ? stage.failure.connectionIssue
+          : stage.failure);
 
   const _NetworkResponse({
     required this.stage,

@@ -4,44 +4,37 @@ import 'autofill_menu.dart';
 class UsernameField extends StatelessWidget {
   final FormFieldSetter<String> onSaved;
   final FormFieldValidator<String> validator;
+  final bool readOnly;
 
-  UsernameField({required this.onSaved, required this.validator});
+  const UsernameField(
+      {super.key,
+      required this.onSaved,
+      required this.validator,
+      this.readOnly = false});
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
 
     return TextFormField(
+      readOnly: readOnly,
       contextMenuBuilder: loginContextMenu,
       autofillHints: const [AutofillHints.username],
       autocorrect: false,
       decoration: InputDecoration(
-        labelText: '学号/职工号/手机号',
-        hintText: '请输入您的账号',
-        labelStyle: TextStyle(color: theme.colorScheme.primary),
-        hintStyle: TextStyle(color: theme.hintColor),
-        enabledBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(12),
-          borderSide: BorderSide(color: theme.colorScheme.outline),
-        ),
-        focusedBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(12),
-          borderSide: BorderSide(color: theme.colorScheme.primary, width: 2),
-        ),
-        errorBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(12),
-          borderSide: BorderSide(color: theme.colorScheme.error),
-        ),
-        focusedErrorBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(12),
-          borderSide: BorderSide(color: theme.colorScheme.error, width: 2),
-        ),
-        prefixIcon: Icon(
-          Icons.person,
-          color: theme.colorScheme.primary,
-        ),
-        filled: true,
-        fillColor: theme.colorScheme.surfaceContainerHighest, // 修改这里
+        filled: false,
+        border: InputBorder.none,
+        focusedBorder: InputBorder.none,
+        errorBorder: InputBorder.none,
+        focusedErrorBorder: InputBorder.none,
+        enabledBorder: InputBorder.none,
+        prefixIconConstraints: const BoxConstraints(minWidth: 49),
+        contentPadding:
+            const EdgeInsets.symmetric(vertical: 14, horizontal: 16),
+        labelText: '学号、职工号或手机号',
+        labelStyle: theme.textTheme.bodyMedium
+            ?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+        prefixIcon: const Icon(Icons.person_outline_rounded, size: 21),
       ),
       style: theme.textTheme.bodyLarge,
       keyboardType: TextInputType.text,

@@ -4,15 +4,22 @@ import 'autofill_menu.dart';
 class PasswordField extends StatefulWidget {
   final FormFieldSetter<String> onSaved;
   final FormFieldValidator<String> validator;
+  final bool readOnly;
 
-  PasswordField({required this.onSaved, required this.validator});
+  final VoidCallback? onSubmitted;
+
+  const PasswordField(
+      {super.key,
+      this.onSubmitted,
+      required this.onSaved,
+      required this.validator,
+      this.readOnly = false});
 
   @override
-  PasswordFieldState createState() => PasswordFieldState(); // 修改这里
+  PasswordFieldState createState() => PasswordFieldState();
 }
 
 class PasswordFieldState extends State<PasswordField> {
-  // 修改这里
   bool _obscureText = true;
 
   @override
@@ -20,6 +27,7 @@ class PasswordFieldState extends State<PasswordField> {
     final theme = Theme.of(context);
 
     return TextFormField(
+      readOnly: widget.readOnly,
       contextMenuBuilder: loginContextMenu,
       autofillHints: const [AutofillHints.password],
       keyboardType: TextInputType.visiblePassword,
@@ -28,45 +36,38 @@ class PasswordFieldState extends State<PasswordField> {
       smartDashesType: SmartDashesType.disabled,
       smartQuotesType: SmartQuotesType.disabled,
       decoration: InputDecoration(
+        filled: false,
+        border: InputBorder.none,
+        focusedBorder: InputBorder.none,
+        errorBorder: InputBorder.none,
+        focusedErrorBorder: InputBorder.none,
+        enabledBorder: InputBorder.none,
+        prefixIconConstraints: const BoxConstraints(minWidth: 49),
+        contentPadding:
+            const EdgeInsets.symmetric(vertical: 14, horizontal: 16),
         labelText: '密码',
-        hintText: '请输入您的密码',
-        labelStyle: TextStyle(color: theme.colorScheme.primary),
-        hintStyle: TextStyle(color: theme.hintColor),
-        enabledBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(12),
-          borderSide: BorderSide(color: theme.colorScheme.outline),
-        ),
-        focusedBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(12),
-          borderSide: BorderSide(color: theme.colorScheme.primary, width: 2),
-        ),
-        errorBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(12),
-          borderSide: BorderSide(color: theme.colorScheme.error),
-        ),
-        focusedErrorBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(12),
-          borderSide: BorderSide(color: theme.colorScheme.error, width: 2),
-        ),
-        prefixIcon: Icon(
-          Icons.lock,
-          color: theme.colorScheme.primary,
-        ),
-        suffixIcon: IconButton(
-          icon: Icon(
-            _obscureText ? Icons.visibility : Icons.visibility_off,
-            color: theme.colorScheme.primary,
-          ),
-          onPressed: () {
-            setState(() {
-              _obscureText = !_obscureText;
-            });
-          },
-        ),
-        filled: true,
-        fillColor: theme.colorScheme.surfaceContainerHighest, // 修改这里
+        labelStyle: theme.textTheme.bodyMedium
+            ?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+        prefixIcon: const Icon(Icons.lock_outline_rounded, size: 20),
+        suffixIcon: Padding(
+            padding: const EdgeInsets.only(right: 6),
+            child: IconButton(
+              tooltip: _obscureText ? "显示密码" : "隐藏密码",
+              icon: Icon(
+                _obscureText ? Icons.visibility : Icons.visibility_off,
+                size: 20,
+                color: theme.colorScheme.onSurfaceVariant,
+              ),
+              onPressed: () {
+                setState(() {
+                  _obscureText = !_obscureText;
+                });
+              },
+            )),
       ),
       style: theme.textTheme.bodyLarge,
+      onFieldSubmitted: (_) => widget.onSubmitted?.call(),
+      textInputAction: TextInputAction.done,
       obscureText: _obscureText,
       onSaved: widget.onSaved,
       validator: widget.validator,

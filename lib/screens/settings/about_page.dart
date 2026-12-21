@@ -1,183 +1,91 @@
 import 'dart:io';
+
+import 'package:flutter/cupertino.dart' show CupertinoIcons;
 import 'package:flutter/material.dart';
+import 'package:flutter_svg/flutter_svg.dart';
 import 'package:url_launcher/url_launcher.dart';
-import '../../services/version_service.dart'; // 添加此行
+
+import '../../services/version_service.dart';
+import 'settings_components.dart';
 
 class AboutPage extends StatefulWidget {
-  const AboutPage({super.key});
+  const AboutPage({super.key, this.versions});
+
+  final VersionService? versions;
 
   @override
   AboutPageState createState() => AboutPageState();
 }
 
 class AboutPageState extends State<AboutPage> {
-  String _currentVersion = '';
-  final VersionService _versionService = VersionService(); // 添加此行
-  bool _isCheckingUpdate = false; // 添加此行
+  late final VersionService _versions = widget.versions ?? VersionService();
+  String _version = '';
+  String? _result;
+  bool _checking = false;
 
   @override
   void initState() {
     super.initState();
-    _getCurrentVersion();
+    _readVersion();
   }
 
-  void _getCurrentVersion() async {
-    final version = await _versionService.getCurrentVersion();
-    if (!mounted) return;
-    setState(() {
-      _currentVersion = version;
-    });
+  Future<void> _readVersion() async {
+    try {
+      final version = await _versions.getCurrentVersion();
+      if (mounted) setState(() => _version = version);
+    } catch (_) {
+      // The website and source links still work without the platform plugin.
+      if (mounted) setState(() => _result = '暂时无法读取当前版本');
+    }
   }
 
   Future<void> _checkUpdate() async {
-    if (_isCheckingUpdate) return; // 如果正在检查，直接返回
-
+    if (_checking) return;
     setState(() {
-      _isCheckingUpdate = true; // 开始检查时设置为true
+      _checking = true;
+      _result = null;
     });
-
     try {
-      final latestVersion = await _versionService.getLatestVersion();
+      if (_version.isEmpty) await _readVersion();
+      if (!mounted || _version.isEmpty) return;
+      final latest = await _versions.getLatestVersion();
       if (!mounted) return;
-
-      if (latestVersion == null || _currentVersion.isEmpty) {
-        _showSnackBar(
-          icon: Icons.error_outline,
-          message: '暂时无法检查更新，请稍后重试',
-          isError: true,
+      if (latest == null) {
+        _result = '暂时无法检查更新，请稍后重试';
+      } else if (VersionService.isNewer(latest, _version)) {
+        setState(() => _result = '可更新至 v$latest');
+        final accepted = await confirmSetting(
+          context,
+          title: '发现新版本',
+          message: '当前版本为 v$_version。要更新至 v$latest 吗？',
+          accept: '更新',
+          secondaryPane: true,
         );
-      } else if (VersionService.isNewer(latestVersion, _currentVersion)) {
-        showDialog(
-          context: context,
-          builder: (context) => AlertDialog(
-            title: Text('发现新版本'),
-            content: Text('新版本为 $latestVersion，当前版本为 $_currentVersion。是否前往更新？'),
-            actions: [
-              TextButton(
-                onPressed: () async {
-                  Navigator.of(context).pop();
-                  await _launchUpdateURL(
-                      VersionService.updateURL(latestVersion));
-                },
-                child: Text('更新'),
-              ),
-              TextButton(
-                onPressed: () => Navigator.of(context).pop(),
-                child: Text('取消'),
-              ),
-            ],
-          ),
-        );
+        if (accepted && mounted) {
+          await _visit(VersionService.updateURL(latest));
+        }
       } else {
-        _showSnackBar(
-          icon: Icons.check_circle_outline,
-          message: '当前已是最新版本',
-          isError: false,
-        );
+        _result = '当前已是最新版本';
       }
-    } catch (e) {
-      if (!mounted) return;
-      _showSnackBar(
-        icon: Icons.error_outline,
-        message: '检查更新时出现错误',
-        isError: true,
-      );
+    } catch (_) {
+      _result = '检查更新时出现错误，请稍后重试';
     } finally {
-      if (mounted) {
-        setState(() {
-          _isCheckingUpdate = false; // 完成检查时设置为false
-        });
-      }
+      if (mounted) setState(() => _checking = false);
     }
   }
 
-  void _showSnackBar({
-    required IconData icon,
-    required String message,
-    required bool isError,
-  }) {
-    final theme = Theme.of(context);
-
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        behavior: SnackBarBehavior.floating,
-        margin: EdgeInsets.all(16),
-        padding: EdgeInsets.symmetric(horizontal: 20, vertical: 16),
-        backgroundColor: isError
-            ? theme.colorScheme.errorContainer
-            : theme.colorScheme.primaryContainer,
-        content: Row(
-          children: [
-            Icon(
-              icon,
-              size: 20,
-              color:
-                  isError ? theme.colorScheme.error : theme.colorScheme.primary,
-            ),
-            SizedBox(width: 12),
-            Text(
-              message,
-              style: theme.textTheme.bodyMedium?.copyWith(
-                color: isError
-                    ? theme.colorScheme.onErrorContainer
-                    : theme.colorScheme.onPrimaryContainer,
-                fontWeight: FontWeight.w500,
-              ),
-            ),
-          ],
-        ),
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(12),
-        ),
-        duration: Duration(seconds: 2),
-      ),
-    );
-  }
-
-  Future<void> _launchUpdateURL(String url) async {
+  Future<void> _visit(String url) async {
     try {
-      if (!await launchUrl(Uri.parse(url),
+      if (await launchUrl(Uri.parse(url),
           mode: LaunchMode.externalApplication)) {
-        if (!mounted) return;
-        _showSnackBar(
-          icon: Icons.error_outline,
-          message: '无法打开更新链接',
-          isError: true,
-        );
+        return;
       }
-    } catch (e) {
-      if (!mounted) return;
-      _showSnackBar(
-        icon: Icons.error_outline,
-        message: '获取更新链接时出现错误',
-        isError: true,
-      );
+    } catch (_) {
+      // Some platforms throw rather than returning false for unsupported URLs.
     }
-  }
-
-  void _visitWebsite() async {
-    final url =
-        Platform.isAndroid ? VersionService.releases : VersionService.website;
-    if (!await launchUrl(Uri.parse(url),
-        mode: LaunchMode.externalApplication)) {
-      if (!mounted) return;
-      _showSnackBar(
-        icon: Icons.error_outline,
-        message: '无法打开下载页面',
-        isError: true,
-      );
-    }
-  }
-
-  void _launchSupportURL() async {
-    const url = VersionService.repository;
-    if (!await launchUrl(Uri.parse(url),
-        mode: LaunchMode.externalApplication)) {
-      if (!mounted) return;
-      _showSnackBar(
-        icon: Icons.error_outline,
-        message: '无法打开支持链接',
-        isError: true,
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('无法打开链接，请稍后重试')),
       );
     }
   }
@@ -185,208 +93,117 @@ class AboutPageState extends State<AboutPage> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-
-    return Scaffold(
-      appBar: AppBar(
-        title: Text(
-          '关于应用',
-          style: theme.textTheme.titleLarge,
-        ),
-        centerTitle: true,
-        surfaceTintColor: Colors.transparent,
-        backgroundColor: theme.colorScheme.surface,
-        elevation: 0,
-      ),
-      body: SingleChildScrollView(
-        child: Column(
-          children: [
-            // 头部信息区域
-            Container(
-              padding: EdgeInsets.all(24.0),
-              child: Column(
-                children: [
-                  Container(
-                    width: 100,
-                    height: 100,
-                    decoration: BoxDecoration(
-                      borderRadius: BorderRadius.circular(20),
-                      boxShadow: [
-                        BoxShadow(
-                          color: theme.colorScheme.primary
-                              .withAlpha((0.2 * 255).toInt()),
-                          blurRadius: 20,
-                          offset: Offset(0, 4),
-                        ),
-                      ],
-                    ),
-                    child: ClipRRect(
-                      borderRadius: BorderRadius.circular(20),
-                      child: Image.asset(
-                        'assets/icon/app_icon.png',
-                        width: 100,
-                        height: 100,
-                      ),
-                    ),
-                  ),
-                  SizedBox(height: 24),
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      Text(
-                        'MarchKov Helper',
-                        style: theme.textTheme.headlineSmall?.copyWith(
-                          fontWeight: FontWeight.bold,
-                        ),
-                      ),
-                      SizedBox(width: 8),
-                      Container(
-                        padding: EdgeInsets.symmetric(
-                          horizontal: 6,
-                          vertical: 2,
-                        ),
-                        decoration: BoxDecoration(
-                          color: theme.colorScheme.primaryContainer,
-                          borderRadius: BorderRadius.circular(6),
-                        ),
-                        child: Text(
-                          'v$_currentVersion',
-                          style: theme.textTheme.bodySmall?.copyWith(
-                            color: theme.colorScheme.primary,
-                            fontWeight: FontWeight.w500,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                  SizedBox(height: 8),
-                  Text(
-                    '你的私有班车预约服务，出示乘车码从未如此优雅。',
-                    textAlign: TextAlign.center,
-                    style: theme.textTheme.bodyMedium?.copyWith(
-                      color: theme.colorScheme.onSurfaceVariant,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-
-            // 功能列表
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 16),
-              child: Card(
-                elevation: 0,
-                color: theme.colorScheme.surfaceContainerHighest
-                    .withAlpha((0.3 * 255).toInt()),
-                child: Column(
-                  children: [
-                    _buildListTile(
-                      context,
-                      title: '检查更新',
-                      subtitle: '点击检查是否有新版本可用',
-                      icon: Icons.system_update_outlined,
-                      onTap: _checkUpdate,
-                    ),
-                    Divider(height: 1, indent: 56),
-                    _buildListTile(
-                      context,
-                      title: Platform.isAndroid ? '版本下载' : '访问官网',
-                      subtitle:
-                          Platform.isAndroid ? '查看 GitHub 最新正式版' : '点击访问马池口官网',
-                      icon: Icons.language_outlined,
-                      onTap: _visitWebsite,
-                    ),
-                    Divider(height: 1, indent: 56),
-                    _buildListTile(
-                      context,
-                      title: '代码仓库',
-                      subtitle: VersionService.project,
-                      icon: Icons.code,
-                      onTap: _launchSupportURL,
-                    ),
-                  ],
-                ),
-              ),
-            ),
-
-            // 版权信息
-            Padding(
-              padding: const EdgeInsets.all(24.0),
-              child: Text(
-                '© VariantConst 2024',
-                style: theme.textTheme.bodySmall?.copyWith(
-                  color: theme.colorScheme.onSurfaceVariant,
-                ),
-              ),
-            ),
-          ],
-        ),
-      ),
+    final colors = theme.colorScheme;
+    final loading = _checking && _result == null;
+    final trailing = Icon(CupertinoIcons.arrow_up_right,
+        color: colors.onSurfaceVariant, size: 17);
+    return SettingsLayout(
+      title: '关于应用',
+      primary: _Identity(version: _version),
+      secondary: Column(children: [
+        SettingsSection(inset: 54, children: [
+          SettingsRow(
+            label: '检查更新',
+            note: loading ? '正在检查…' : _result,
+            icon: CupertinoIcons.arrow_clockwise,
+            trailing: loading
+                ? const SizedBox.square(
+                    dimension: 18,
+                    child: CircularProgressIndicator.adaptive(strokeWidth: 2))
+                : null,
+            onTap: _checking ? null : _checkUpdate,
+          ),
+          SettingsRow(
+            label: Platform.isAndroid ? '版本下载' : '访问官网',
+            note: Platform.isAndroid ? 'GitHub 最新正式版' : null,
+            icon: CupertinoIcons.globe,
+            trailing: trailing,
+            onTap: () => _visit(Platform.isAndroid
+                ? VersionService.releases
+                : VersionService.website),
+          ),
+          SettingsRow(
+            label: '代码仓库',
+            note: VersionService.project,
+            icon: CupertinoIcons.chevron_left_slash_chevron_right,
+            trailing: trailing,
+            onTap: () => _visit(VersionService.repository),
+          ),
+        ]),
+        const SizedBox(height: 24),
+        Text('© VariantConst 2024',
+            textAlign: TextAlign.center,
+            style: theme.textTheme.bodySmall
+                ?.copyWith(color: colors.onSurfaceVariant)),
+      ]),
     );
   }
+}
 
-  Widget _buildListTile(
-    BuildContext context, {
-    required String title,
-    required String subtitle,
-    required IconData icon,
-    required VoidCallback onTap,
-  }) {
+class _Identity extends StatelessWidget {
+  const _Identity({required this.version});
+  final String version;
+
+  @override
+  Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final isFirst = title == '检查更新'; // 第一个选项
-    final isLast = title == '支持我们'; // 最后一个选项
-
-    return ClipRRect(
-      borderRadius: BorderRadius.vertical(
-        top: isFirst ? Radius.circular(12) : Radius.zero,
-        bottom: isLast ? Radius.circular(12) : Radius.zero,
-      ),
-      child: Material(
-        color: Colors.transparent,
-        child: ListTile(
-          contentPadding: EdgeInsets.symmetric(horizontal: 20, vertical: 4),
-          leading: Icon(
-            icon,
-            color: theme.colorScheme.primary,
-            size: 24,
-          ),
-          title: Text(
-            title,
-            style: theme.textTheme.bodyLarge?.copyWith(
-              fontWeight: FontWeight.w500,
-            ),
-          ),
-          subtitle: Text(
-            subtitle,
-            style: theme.textTheme.bodyMedium?.copyWith(
-              color: theme.colorScheme.onSurfaceVariant,
-            ),
-          ),
-          trailing: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              if (title == '检查更新' && _isCheckingUpdate)
-                Padding(
-                  padding: EdgeInsets.only(right: 12),
-                  child: SizedBox(
-                    width: 16,
-                    height: 16,
-                    child: CircularProgressIndicator(
-                      strokeWidth: 2,
-                      valueColor: AlwaysStoppedAnimation<Color>(
-                        theme.colorScheme.primary,
-                      ),
-                    ),
-                  ),
+    final colors = theme.colorScheme;
+    return Padding(
+      padding: const EdgeInsets.only(top: 12),
+      child: Column(
+        children: [
+          DecoratedBox(
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(22),
+              boxShadow: [
+                BoxShadow(
+                  blurRadius: 24,
+                  offset: const Offset(0, 9),
+                  color: Colors.blue.withValues(alpha: .18),
                 ),
-              Icon(
-                Icons.chevron_right_rounded,
-                color: theme.colorScheme.onSurfaceVariant,
-                size: 20,
-              ),
+              ],
+            ),
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(22),
+              child: SvgPicture.asset('assets/helper.svg',
+                  width: 92, height: 92, excludeFromSemantics: true),
+            ),
+          ),
+          const SizedBox(height: 20),
+          Text('Marchkov Helper',
+              style: theme.textTheme.headlineSmall,
+              textAlign: TextAlign.center),
+          const SizedBox(height: 5),
+          Wrap(
+            spacing: 10,
+            runSpacing: 4,
+            alignment: WrapAlignment.center,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              Text('新燕园人的出行助手',
+                  style: theme.textTheme.bodyMedium
+                      ?.copyWith(color: colors.onSurfaceVariant),
+                  textAlign: TextAlign.center),
+              if (version.isNotEmpty)
+                Text('v$version',
+                    style: theme.textTheme.labelMedium?.copyWith(
+                      color: colors.primary,
+                      fontFeatures: const [FontFeature.tabularFigures()],
+                    )),
             ],
           ),
-          onTap: onTap,
-        ),
+          const SizedBox(height: 12),
+          ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 360),
+            child: AspectRatio(
+              aspectRatio: 360 / 94,
+              child: SvgPicture.asset('assets/campus.svg',
+                  colorFilter: ColorFilter.mode(
+                      colors.primary.withValues(alpha: .75), BlendMode.srcIn),
+                  excludeFromSemantics: true),
+            ),
+          ),
+        ],
       ),
     );
   }

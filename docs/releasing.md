@@ -71,7 +71,8 @@ Android 从 3.1.9 起读取 GitHub 最新正式 Release。发布后需确认
 iOS App Store 会从 main 启动，确认标签指向本仓库 main 历史上的同一提交。
 它会测试、归档、签名并上传，等待 Apple 处理构建，再填写更新说明、选择构建、
 提交审核并设置为通过后自动发布。普通推送和 PR 不触发上架。
-发布使用 Flutter 3.50.3 和单独的 ci/ios/pubspec.lock，Android 沿用原有依赖锁。
+发布使用 GitHub 的 `xcode-27` 构建机、Xcode 27.2、Flutter 3.50.3 和单独的 ci/ios/pubspec.lock。
+归档后检查主程序是否调用 Duo 折痕和侧边导航接口，避免旧版 SDK 跳过原生适配。Android 沿用原有依赖锁。
 升级 Flutter 依赖时用相应版本的 SDK 同步两份锁文件。
 
 ## 验证和重试

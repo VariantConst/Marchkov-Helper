@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="1024" height="1024">
+  <title>Marchkov Helper</title>
+  <defs>
+    <linearGradient id="sky" x1=".2" y1="0" x2=".68" y2="1">
+      <stop stop-color="#459dff"/><stop offset=".52" stop-color="#2464ed"/><stop offset="1" stop-color="#1738b9"/>
+    </linearGradient>
+    <linearGradient id="glass" x2=".25" y2="1">
+      <stop stop-color="#132276"/><stop offset="1" stop-color="#2454cc"/>
+    </linearGradient>
+    <linearGradient id="pearl" x2=".3" y2="1">
+      <stop stop-color="white"/><stop offset=".7" stop-color="#f9fcff"/><stop offset="1" stop-color="#d2e9ff"/>
+    </linearGradient>
+    <clipPath id="window"><rect x="50" y="66" width="156" height="96.5" rx="17"/></clipPath>
+  </defs>
+  <path fill="url(#sky)" d="M0 0H256V256H0Z"/>
+  <path fill="#132f9a" d="M52 196H82V216Q82 224 74 224H60Q52 224 52 216ZM174 196H204V216Q204 224 196 224H182Q174 224 174 216Z"/>
+  <path fill="url(#pearl)" d="M38 83Q38 44 77 39Q128 32 179 39Q218 44 218 83V187Q218 210 195 210H61Q38 210 38 187Z"/>
+  <rect x="100" y="47" width="56" height="9" rx="4.5" fill="#2146b4"/>
+  <g clip-path="url(#window)">
+    <path fill="url(#glass)" d="M50 66H206V163H50Z"/>
+    <path fill="#52e1ff" d="M119 81Q160 69 193 105L173 101Q191 113 202 139L181 129 196 166H141Z"/>
+    <path fill="#fff" d="M74 128 100 99Q103 90 116 84L112 71Q125 73 132 81Q169 88 180 165H113Q131 141 132 125Q122 135 106 132L92 144Q83 150 76 143Q69 137 74 128Z"/>
+    <path fill="#172e8e" d="M104 108Q107 99 118 100Q115 110 104 108Z"/>
+    <circle cx="83" cy="134" r="3" fill="#274ac2"/>
+  </g>
+  <g fill="#214cc7">
+    <circle cx="71" cy="185" r="11"/><circle cx="185" cy="185" r="11"/>
+    <rect x="101" y="181" width="54" height="8" rx="4"/>
+  </g>
+</svg>

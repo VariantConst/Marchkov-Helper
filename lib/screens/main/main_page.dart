@@ -1,6 +1,7 @@
 // lib/screens/main/main_page.dart
 import 'package:flutter/material.dart';
 import '../ride/ride_page.dart';
+import 'main_navigation.dart';
 import '../settings/settings_page.dart';
 import '../reservation/reservation_page.dart';
 import 'package:flutter/services.dart'; // 新增导入
@@ -10,6 +11,7 @@ import 'package:provider/provider.dart';
 import '../../providers/auth_provider.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../../services/version_service.dart';
+import '../../widgets/lakeside.dart';
 
 class MainPage extends StatefulWidget {
   @override
@@ -17,29 +19,28 @@ class MainPage extends StatefulWidget {
 }
 
 class MainPageState extends State<MainPage> {
-  int _selectedIndex = 0;
+  int? _selectedIndex;
   final _ridePageKey = GlobalKey<RidePageState>();
-  late final List<Widget> _widgetOptions;
+  bool _openedSchedule = false;
 
   @override
   void initState() {
     super.initState();
-    _widgetOptions = <Widget>[
-      RidePage(key: _ridePageKey),
-      ReservationPage(),
-      SettingsPage(),
-    ];
     _loadSelectedIndex();
-    _checkAndShowAnnualSummaryDialog();
+    _checkAndShowAnnualSummaryDialog().then((_) {
+      if (mounted) _checkForUpdates();
+    });
     _silentlyRefreshCookie();
-    _checkForUpdates();
   }
 
   // 加载保存的页面索引
   Future<void> _loadSelectedIndex() async {
     final prefs = await SharedPreferences.getInstance();
+    if (!mounted || _selectedIndex != null) return;
+    final saved = prefs.getInt('selectedMainPageIndex') ?? 0;
     setState(() {
-      _selectedIndex = prefs.getInt('selectedMainPageIndex') ?? 0;
+      _selectedIndex = saved >= 0 && saved < 3 ? saved : 0;
+      _openedSchedule = _selectedIndex == 1;
     });
   }
 
@@ -49,72 +50,55 @@ class MainPageState extends State<MainPage> {
     await prefs.setInt('selectedMainPageIndex', index);
   }
 
-  // 添加检查和显示年度总结弹窗的方法
   Future<void> _checkAndShowAnnualSummaryDialog() async {
-    if (!mounted) return;
-
-    // 检查是否是12月或1月
     final now = DateTime.now();
     if (now.month != 12 && now.month != 1) return;
-
-    // 生成当前年度的唯一标识符
-    // 如果是12月，使用当前年份；如果是1月，使用上一年
-    final yearId = now.month == 12 ? now.year : now.year - 1;
-    final key = 'annualSummaryDismissed_$yearId';
-
-    // 检查是否已经选择了不再显示
+    final year = now.month == 12 ? now.year : now.year - 1;
+    final key = 'annualSummaryDismissed_$year';
     final prefs = await SharedPreferences.getInstance();
-    final isDismissed = prefs.getBool(key) ?? false;
-
-    if (isDismissed) return;
-
-    // 显示弹窗
-    if (!mounted) return;
-    showDialog(
+    if (!mounted || prefs.getBool(key) == true) return;
+    final choice = await showDialog<bool>(
       context: context,
-      builder: (context) => AlertDialog(
-        title: Row(
-          children: [
-            Icon(
-              Icons.auto_awesome,
-              color: Theme.of(context).colorScheme.primary,
-            ),
-            SizedBox(width: 8),
-            Text('班车年度总结'),
+      builder: (dialog) {
+        final theme = Theme.of(dialog);
+        return AlertDialog(
+          backgroundColor: theme.scaffoldBackgroundColor,
+          scrollable: true,
+          content: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 300),
+            child: Column(mainAxisSize: MainAxisSize.min, children: [
+              const Lakeside(),
+              const SizedBox(height: 16),
+              Text('$year 班车年度总结',
+                  style: theme.textTheme.headlineSmall,
+                  textAlign: TextAlign.center),
+              const SizedBox(height: 8),
+              Text('从第一次出发到最常坐的班次，回顾这一年的校园行程。',
+                  textAlign: TextAlign.center,
+                  style: theme.textTheme.bodyMedium
+                      ?.copyWith(color: theme.colorScheme.onSurfaceVariant)),
+            ]),
+          ),
+          actions: [
+            TextButton(
+                onPressed: () => Navigator.pop(dialog, false),
+                child: const Text('不再显示')),
+            FilledButton(
+                onPressed: () => Navigator.pop(dialog, true),
+                child: const Text('查看年度总结')),
           ],
-        ),
-        content: Text('现在可以前往设置-预约历史查看你的班车年度总结啦！'),
-        actions: [
-          TextButton(
-            onPressed: () async {
-              // 存储用户的选择
-              await prefs.setBool(key, true);
-              if (!mounted) return;
-              // ignore: use_build_context_synchronously
-              Navigator.of(context).pop();
-            },
-            child: Text('不再显示'),
-          ),
-          FilledButton.tonal(
-            onPressed: () {
-              Navigator.of(context).pop();
-              setState(() => _selectedIndex = 2); // 切换到设置页面
-              // 延迟一下再导航到预约历史页面，确保设置页面已加载
-              Future.delayed(Duration(milliseconds: 100), () {
-                Navigator.push(
-                  // ignore: use_build_context_synchronously
-                  context,
-                  MaterialPageRoute(
-                    builder: (context) => VisualizationSettingsPage(),
-                  ),
-                );
-              });
-            },
-            child: Text('前往查看'),
-          ),
-        ],
-      ),
+        );
+      },
     );
+    if (!mounted) return;
+    if (choice == false) {
+      await prefs.setBool(key, true);
+    } else if (choice == true) {
+      _onItemTapped(2);
+      await Navigator.of(context).push(MaterialPageRoute(
+        builder: (_) => VisualizationSettingsPage(),
+      ));
+    }
   }
 
   // 添加新的方法
@@ -148,6 +132,7 @@ class MainPageState extends State<MainPage> {
         showDialog(
           context: context,
           builder: (context) => AlertDialog(
+            scrollable: true,
             title: Row(
               children: [
                 Icon(
@@ -155,7 +140,7 @@ class MainPageState extends State<MainPage> {
                   color: Theme.of(context).colorScheme.primary,
                 ),
                 SizedBox(width: 8),
-                Text('发现新版本'),
+                const Expanded(child: Text('发现新版本')),
               ],
             ),
             content: Text('新版本 $latestVersion 已发布，是否前往更新？'),
@@ -164,8 +149,7 @@ class MainPageState extends State<MainPage> {
                 onPressed: () async {
                   // 记住用户选择跳过此版本
                   await prefs.setString('skipVersion', latestVersion);
-                  if (!mounted) return;
-                  // ignore: use_build_context_synchronously
+                  if (!context.mounted) return;
                   Navigator.of(context).pop();
                 },
                 child: Text('不再提示'),
@@ -190,9 +174,11 @@ class MainPageState extends State<MainPage> {
   }
 
   void _onItemTapped(int index) {
+    if (!mounted || index < 0 || index > 2) return;
     HapticFeedback.selectionClick(); // 修改为更轻柔的震动反馈
     setState(() {
       _selectedIndex = index;
+      if (index == 1) _openedSchedule = true;
     });
     _saveSelectedIndex(index); // 保存选中的索引
     if (index == 0) {
@@ -202,36 +188,26 @@ class MainPageState extends State<MainPage> {
 
   @override
   Widget build(BuildContext context) {
-    // 获取当前主题的亮度
-    final brightness = Theme.of(context).brightness;
-
-    return Scaffold(
-      body: Center(
-        child: _widgetOptions.elementAt(_selectedIndex),
-      ),
-      bottomNavigationBar: BottomNavigationBar(
-        items: const <BottomNavigationBarItem>[
-          BottomNavigationBarItem(
-            icon: Icon(Icons.directions_bus),
-            label: '乘车',
-          ),
-          BottomNavigationBarItem(
-            icon: Icon(Icons.calendar_today),
-            label: '预约',
-          ),
-          BottomNavigationBarItem(
-            icon: Icon(Icons.settings),
-            label: '设置',
-          ),
-        ],
-        currentIndex: _selectedIndex,
-        selectedItemColor: brightness == Brightness.dark
-            ? Colors.white
-            : Theme.of(context).primaryColor,
-        unselectedItemColor:
-            brightness == Brightness.dark ? Colors.white70 : Colors.grey,
-        onTap: _onItemTapped,
-      ),
+    final selected = _selectedIndex;
+    // Do not mount the ride tab (which may auto-book) while resolving the
+    // last selected destination or during a fold.
+    if (selected == null) return const Scaffold();
+    return MainNavigation(
+      index: selected,
+      onSelect: _onItemTapped,
+      // Keep an in-flight booking and the selected day across tab changes.
+      // The ride page is only ever mounted when explicitly shown.
+      child: Stack(fit: StackFit.expand, children: [
+        if (_openedSchedule)
+          Offstage(
+              offstage: selected != 1,
+              child: TickerMode(
+                  enabled: selected == 1,
+                  child: ReservationPage(active: selected == 1))),
+        if (selected == 0)
+          RidePage(key: _ridePageKey, onOpenSchedule: () => _onItemTapped(1)),
+        if (selected == 2) SettingsPage(),
+      ]),
     );
   }
 }

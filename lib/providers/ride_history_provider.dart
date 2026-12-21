@@ -10,6 +10,7 @@ class RideHistoryProvider with ChangeNotifier {
   bool _isLoading = false;
   String? _error;
   bool _isInitialized = false;
+  bool _disposed = false;
 
   RideHistoryProvider(AuthProvider authProvider)
       : _rideHistoryService = RideHistoryService(authProvider);
@@ -19,21 +20,29 @@ class RideHistoryProvider with ChangeNotifier {
   String? get error => _error;
   bool get isInitialized => _isInitialized;
 
+  @override
+  void dispose() {
+    _disposed = true;
+    super.dispose();
+  }
+
   Future<void> loadRideHistory() async {
-    if (_isLoading) return;
+    if (_disposed || _isLoading) return;
 
     _isLoading = true;
     _error = null;
     notifyListeners();
 
     try {
-      _rides = await _rideHistoryService.getRideHistory();
+      final rides = await _rideHistoryService.getRideHistory();
+      if (_disposed) return;
+      _rides = rides;
       _isInitialized = true;
     } catch (e) {
-      _error = e.toString();
+      if (!_disposed) _error = e.toString();
     } finally {
       _isLoading = false;
-      notifyListeners();
+      if (!_disposed) notifyListeners();
     }
   }
 }

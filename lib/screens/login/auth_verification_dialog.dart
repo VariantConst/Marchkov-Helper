@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../models/auth_challenge.dart';
+import '../../models/login_feedback.dart';
 
 Future<AuthVerification?> showAuthVerificationDialog({
   required BuildContext context,
@@ -55,22 +56,24 @@ class _AuthVerificationDialogState extends State<AuthVerificationDialog> {
   }
 
   Future<void> _sendCode() async {
+    if (_isSending) return;
     setState(() {
       _isSending = true;
       _errorMessage = null;
       _statusMessage = null;
     });
     try {
-      final message = await widget.sendVerificationCode();
+      await widget.sendVerificationCode();
       if (!mounted) {
         return;
       }
-      setState(() => _statusMessage = message);
+      setState(() => _statusMessage = '$_codeLabel已发送');
     } catch (error) {
       if (!mounted) {
         return;
       }
-      setState(() => _errorMessage = error.toString());
+      final feedback = LoginFeedback.sendingCode(error);
+      setState(() => _errorMessage = '${feedback.title}\n${feedback.message}');
     } finally {
       if (mounted) {
         setState(() => _isSending = false);
@@ -95,73 +98,81 @@ class _AuthVerificationDialogState extends State<AuthVerificationDialog> {
 
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
     return AlertDialog(
+      scrollable: true,
+      backgroundColor: theme.colorScheme.surface,
+      titleTextStyle: theme.textTheme.titleLarge,
+      contentTextStyle: theme.textTheme.bodyMedium
+          ?.copyWith(color: theme.colorScheme.onSurfaceVariant),
       title: Text('需要$_codeLabel'),
-      content: SingleChildScrollView(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Text(
-              _isSms
-                  ? '当前网络需要 IAAA 二次认证。请先获取验证码，再继续登录。'
-                  : '当前网络需要 IAAA 手机令牌，请输入令牌中的动态验证码。',
-            ),
-            if (_isSms) ...[
-              const SizedBox(height: 16),
-              OutlinedButton.icon(
-                onPressed: _isSending ? null : _sendCode,
-                icon: _isSending
-                    ? const SizedBox(
-                        width: 16,
-                        height: 16,
-                        child: CircularProgressIndicator(strokeWidth: 2),
-                      )
-                    : const Icon(Icons.send_outlined),
-                label: Text(_isSending ? '正在发送' : '获取$_codeLabel'),
-              ),
-            ],
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(
+            _isSms
+                ? '北大统一认证需要验证你的身份。请获取$_codeLabel，收到后在下方输入。'
+                : '请打开手机令牌，输入当前显示的动态验证码。',
+          ),
+          if (_isSms) ...[
             const SizedBox(height: 16),
-            TextField(
-              controller: _codeController,
-              autofocus: !_isSms,
-              keyboardType: TextInputType.number,
-              inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-              textInputAction: TextInputAction.done,
-              decoration: InputDecoration(
-                labelText: _codeLabel,
-                border: const OutlineInputBorder(),
-              ),
-              onSubmitted: (_) => _submit(),
+            OutlinedButton.icon(
+              onPressed: _isSending ? null : _sendCode,
+              icon: _isSending
+                  ? const SizedBox(
+                      width: 16,
+                      height: 16,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : const Icon(Icons.send_outlined),
+              label: Text(_isSending ? '正在发送' : '获取$_codeLabel'),
             ),
-            if (_statusMessage != null) ...[
-              const SizedBox(height: 12),
-              Text(
-                _statusMessage!,
-                style: TextStyle(color: Theme.of(context).colorScheme.primary),
-              ),
-            ],
-            if (_errorMessage != null) ...[
-              const SizedBox(height: 12),
-              Text(
-                _errorMessage!,
-                style: TextStyle(color: Theme.of(context).colorScheme.error),
-              ),
-            ],
-            if (widget.challenge.canRememberDevice) ...[
-              const SizedBox(height: 8),
-              CheckboxListTile(
-                contentPadding: EdgeInsets.zero,
-                value: _rememberDevice,
-                title: const Text('在此设备上记住本次验证'),
-                controlAffinity: ListTileControlAffinity.leading,
-                onChanged: (value) {
-                  setState(() => _rememberDevice = value ?? false);
-                },
-              ),
-            ],
           ],
-        ),
+          const SizedBox(height: 16),
+          TextField(
+            controller: _codeController,
+            autofocus: !_isSms,
+            keyboardType: TextInputType.number,
+            autocorrect: false,
+            enableSuggestions: false,
+            inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+            textInputAction: TextInputAction.done,
+            decoration: InputDecoration(
+              labelText: _codeLabel,
+              prefixIcon: const Icon(Icons.shield_outlined),
+            ),
+            onSubmitted: (_) => _submit(),
+          ),
+          if (_statusMessage != null) ...[
+            const SizedBox(height: 12),
+            Text(
+              _statusMessage!,
+              style: TextStyle(color: Theme.of(context).colorScheme.primary),
+            ),
+          ],
+          if (_errorMessage != null) ...[
+            const SizedBox(height: 12),
+            Semantics(
+                liveRegion: true,
+                child: Text(
+                  _errorMessage!,
+                  style: TextStyle(color: Theme.of(context).colorScheme.error),
+                )),
+          ],
+          if (widget.challenge.canRememberDevice) ...[
+            const SizedBox(height: 8),
+            CheckboxListTile(
+              contentPadding: EdgeInsets.zero,
+              value: _rememberDevice,
+              title: const Text('在此设备上记住本次验证'),
+              controlAffinity: ListTileControlAffinity.leading,
+              onChanged: (value) {
+                setState(() => _rememberDevice = value ?? false);
+              },
+            ),
+          ],
+        ],
       ),
       actions: [
         TextButton(

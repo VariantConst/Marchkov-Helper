@@ -1,13 +1,13 @@
 import '../models/auth_exception.dart';
 
-Map<String, dynamic> requireJsonObject(dynamic decoded, String context) {
+Map<String, dynamic> requireJsonObject(dynamic decoded, [String? _]) {
   if (decoded is Map<String, dynamic>) {
     return decoded;
   }
-  if (decoded is Map) {
+  if (decoded is Map && decoded.keys.every((key) => key is String)) {
     return Map<String, dynamic>.from(decoded);
   }
-  throw AuthException('$context返回了无法识别的数据');
+  throw const AuthException.failure(AuthFailure.unknown);
 }
 
 ({String pem, String version})? parseIaaaKey(Map<String, dynamic> json) {
@@ -25,7 +25,7 @@ Map<String, dynamic> requireJsonObject(dynamic decoded, String context) {
 
 String requireIaaaToken(Map<String, dynamic> json) {
   final token = json['token'];
-  if (json['success'] == true && token is String && token.isNotEmpty) {
+  if (json['success'] == true && token is String && token.trim().isNotEmpty) {
     return token;
   }
   throw AuthException.fromIaaaResponse(json);
@@ -33,5 +33,5 @@ String requireIaaaToken(Map<String, dynamic> json) {
 
 bool isSuccessfulWprocResponse(Map<String, dynamic> json) {
   final errorCode = json['e'];
-  return errorCode == 0 || errorCode?.toString() == '0';
+  return errorCode == 0 || errorCode == '0';
 }

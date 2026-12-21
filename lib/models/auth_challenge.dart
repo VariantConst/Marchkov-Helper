@@ -58,15 +58,18 @@ class AuthVerification {
   });
 }
 
-bool iaaaFlag(dynamic value) {
-  if (value is bool) {
-    return value;
-  }
-  if (value is num) {
-    return value != 0;
-  }
+bool iaaaFlag(Object? value) => parseIaaaFlag(value) ?? false;
+
+/// Required responses must distinguish an explicit "no" from a missing flag.
+bool? parseIaaaFlag(Object? value) {
+  if (value is bool) return value;
+  if (value is num) return value != 0;
   if (value is String) {
-    return value.toLowerCase() == 'true' || value == '1';
+    return switch (value.toLowerCase()) {
+      'true' || '1' => true,
+      'false' || '0' => false,
+      _ => null,
+    };
   }
-  return false;
+  return null;
 }

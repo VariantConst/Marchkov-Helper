@@ -1,58 +1,55 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../../widgets/shuttle_control.dart';
+
 class RideButton extends StatelessWidget {
   final bool isReservation;
   final bool isToggleLoading;
+  final bool locked;
   final VoidCallback onPressed;
-  final Color buttonColor;
-  final Color textColor;
 
   const RideButton({
     super.key,
     required this.isReservation,
     required this.isToggleLoading,
     required this.onPressed,
-    required this.buttonColor,
-    required this.textColor,
+    this.locked = false,
   });
 
   @override
   Widget build(BuildContext context) {
-    return SizedBox(
-      width: 240,
-      height: 56,
-      child: ElevatedButton(
-        onPressed: isToggleLoading
-            ? null
-            : () {
-                HapticFeedback.lightImpact();
-                onPressed();
-              },
-        style: ElevatedButton.styleFrom(
-          backgroundColor: isToggleLoading ? Colors.grey.shade200 : buttonColor,
-          foregroundColor: isToggleLoading ? Colors.grey : textColor,
-          elevation: 0,
-          padding: EdgeInsets.zero,
-          shape:
-              RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-        ),
-        child: isToggleLoading
-            ? Center(
-                child: SizedBox(
-                  width: 24,
-                  height: 24,
-                  child: CircularProgressIndicator(
-                    strokeWidth: 2,
-                    valueColor: AlwaysStoppedAnimation<Color>(textColor),
-                  ),
-                ),
-              )
-            : Text(
-                isReservation ? '取消预约' : '预约',
-                style: TextStyle(fontSize: 18, fontWeight: FontWeight.w600),
-              ),
+    void submit() {
+      if (locked || isToggleLoading) return;
+      HapticFeedback.lightImpact();
+      onPressed();
+    }
+
+    if (!isReservation) {
+      return SizedBox(
+        width: 238,
+        child: locked && !isToggleLoading
+            ? const FilledButton(onPressed: null, child: Text('预约这班车'))
+            : PrimaryAction(
+                label: '预约这班车', busy: isToggleLoading, onPressed: submit),
+      );
+    }
+    final colors = Theme.of(context).colorScheme;
+    return TextButton(
+      style: TextButton.styleFrom(
+        foregroundColor: colors.onSurface,
+        backgroundColor: colors.surfaceContainer,
+        textStyle: Theme.of(context).textTheme.labelMedium,
+        shape: const StadiumBorder(),
+        minimumSize: const Size(84, 36),
+        tapTargetSize: MaterialTapTargetSize.padded,
+        padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 7),
       ),
+      onPressed: isToggleLoading || locked ? null : submit,
+      child: isToggleLoading
+          ? const SizedBox.square(
+              dimension: 18, child: CircularProgressIndicator(strokeWidth: 2))
+          : const Text('取消预约'),
     );
   }
 }

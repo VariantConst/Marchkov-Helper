@@ -32,10 +32,12 @@ jobs:
        (github.event.workflow_run.conclusion == 'success' &&
         github.event.workflow_run.head_repository.full_name == github.repository &&
         (github.event.workflow_run.event == 'push' || github.event.workflow_run.event == 'workflow_dispatch')))
-    runs-on: macos-26
+    # The native Duo divider and side-bar APIs require the iOS 27.1+ SDK.
+    runs-on: xcode-27
     timeout-minutes: 75
     environment: app-store
     env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
       MODE: ${{ github.event_name == 'workflow_run' && 'publish' || inputs.mode }}
     steps:
       - name: Check out trusted release scripts

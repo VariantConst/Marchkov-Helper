@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 360 94" fill="none" stroke="#155BDF" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round">
+  <!-- A shuttle line from the pagoda by the lake to the campus gate -->
+  <g opacity=".42">
+    <path d="M4 68h9V52l11-5v21m5 0V42h13v26m-11-20h4m-4 6h4M107 68V51l10-3v20m5 0V41h24v27m-18-20h11m-11 6h11m22 14V52h14v16m8 0V38h16v30m-11-23h6m-6 6h6m-6 6h6m10 11V48h21v20m-16-15h11m-11 6h11M316 68V47h22v21m-17-15h11m-11 6h11m12 9V55h10v13M2 68h356"/>
+    <path d="M12 33h12a6 6 0 0 1 12 0h12m69-8h21a5 5 0 0 1 10 0h7m142 0h12a6 6 0 0 1 12 0h8"/>
+    <circle cx="217" cy="26" r="9" fill="#155BDF" stroke="none" opacity=".28"/>
+  </g>
+  <path d="M76 3v8L64 19h24l-12-8m-7 8v5l-8 4h30l-8-4v-5m-15 9v5l-9 4h34l-9-4v-5m-17 9v5l-10 4h38l-10-4v-5m-19 9v5l-11 4h42l-11-4v-5m-21 9v13m22 0V55M76 21v3m0 6v3m0 7v2m0 7v2m-3 17v-6a3 3 0 0 1 6 0v6"/>
+  <path d="M238 68V49h66v19m-70-20q10 0 17-9h39q7 9 18 9m-62-5h49m-34 25V50m20 0v18m-16 0V56h12v12m-35 0V54h14v14m30 0V54h14v14M226 68h86"/>
+  <path d="M49 68v-9m-4 2q4-20 8 0ZM102 68v-9m-4 2q4-20 8 0ZM232 68v-9m-4 2q4-20 8 0Zm82 7v-9m-4 2q4-20 8 0Z"/>
+  <path d="M14 83h120q6 0 11-4t11-4h45q5 0 10 4t11 4h125" stroke-width="2.5"/>
+  <g fill="white" stroke-width="2.5"><circle cx="76" cy="83" r="4"/><circle cx="180" cy="75" r="3"/><circle cx="271" cy="83" r="4"/></g>
+</svg>

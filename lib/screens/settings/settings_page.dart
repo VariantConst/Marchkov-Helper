@@ -1,399 +1,451 @@
+import 'package:flutter/cupertino.dart' show CupertinoIcons;
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+
 import '../../providers/auth_provider.dart';
-import '../login/login_page.dart';
+import '../../providers/theme_provider.dart';
 import '../../services/user_service.dart';
-import 'theme_settings_page.dart';
+import '../login/login_page.dart';
 import '../visualization/visualization_page.dart';
 import 'about_page.dart';
-import 'ride_settings_page.dart';
+import 'campus_vignette.dart';
 import 'help_page.dart';
+import 'ride_settings_page.dart';
+import 'settings_components.dart';
+import 'theme_settings_page.dart';
 
 class SettingsPage extends StatefulWidget {
+  const SettingsPage({super.key});
+
   @override
   State<SettingsPage> createState() => _SettingsPageState();
 }
 
 class _SettingsPageState extends State<SettingsPage> {
-  String name = '';
-  String studentId = '';
-  String college = '';
-  late UserService _userService;
-  String _selectedEmoji = '🐴';
+  String _name = '';
+  String _studentId = '';
+  String _college = '';
+  String _emoji = '🐴';
+  bool _autoReservation = false;
+  bool _loggingOut = false;
 
   @override
   void initState() {
     super.initState();
-    _userService = UserService(context.read<AuthProvider>());
-    _loadUserInfo();
-    _loadSelectedEmoji();
+    _loadAccount();
   }
 
-  Future<void> _loadUserInfo() async {
+  Future<void> _loadAccount() async {
     final prefs = await SharedPreferences.getInstance();
+    if (!mounted) return;
     setState(() {
-      name = prefs.getString('name') ?? '';
-      studentId = prefs.getString('studentId') ?? '';
-      college = prefs.getString('college') ?? '';
+      _name = prefs.getString('name') ?? '';
+      _studentId = prefs.getString('studentId') ?? '';
+      _college = prefs.getString('college') ?? '';
+      _emoji = prefs.getString('selectedEmoji') ?? _emoji;
+      _autoReservation = prefs.getBool('autoReservationEnabled') ?? false;
     });
-
-    if (name.isEmpty || studentId.isEmpty || college.isEmpty) {
-      await fetchUserInfo();
+    if (_name.isNotEmpty && _studentId.isNotEmpty && _college.isNotEmpty) {
+      return;
     }
-  }
 
-  Future<void> fetchUserInfo() async {
+    // UserService owns the account cache. Keep any locally available details
+    // on screen if the network is unavailable.
     try {
-      final userInfo = await _userService.fetchUserInfo();
+      final user =
+          await UserService(context.read<AuthProvider>()).fetchUserInfo();
+      if (!mounted || _loggingOut) return;
       setState(() {
-        name = userInfo['name'] ?? '';
-        studentId = userInfo['studentId'] ?? '';
-        college = userInfo['college'] ?? '';
+        _name = user['name'] ?? _name;
+        _studentId = user['studentId'] ?? _studentId;
+        _college = user['college'] ?? _college;
       });
-      _saveUserInfo();
-    } catch (e) {
-      print('获取用户信息失败: $e');
+    } catch (_) {
+      // Settings and the sign-out action work without a profile.
     }
   }
 
-  Future<void> _saveUserInfo() async {
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setString('name', name);
-    await prefs.setString('studentId', studentId);
-    await prefs.setString('college', college);
-  }
-
-  Future<void> _loadSelectedEmoji() async {
-    final prefs = await SharedPreferences.getInstance();
-    setState(() {
-      _selectedEmoji = prefs.getString('selectedEmoji') ?? '🐴';
-    });
-  }
-
-  Future<void> _saveSelectedEmoji(String emoji) async {
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setString('selectedEmoji', emoji);
-  }
-
-  void _selectEmoji() async {
-    final List<String> emojis = [
-      '🐴',
-      '😀',
-      '😎',
-      '🎉',
-      '🚀',
-      '🐼',
-      '🦄',
-      '🐶',
-      '🐱',
-      '🦊',
-      '🦁',
-      '🐯',
-      '🐨',
-      '🐻',
-      '🐸',
-      '🐙',
-      '🐵',
-      '🐷',
-      '🐮',
-      '🐔',
-      '🦉',
-      '🦇',
-      '🦋',
-      '🐝',
-      '🐞'
-    ];
-    final String? selectedEmoji = await showDialog<String>(
+  Future<void> _selectEmoji() async {
+    final choice = await showDialog<String>(
       context: context,
-      builder: (BuildContext context) {
-        return AlertDialog(
-          title: Text('选择一个 Emoji'),
-          content: SizedBox(
-            width: double.maxFinite,
-            child: GridView.builder(
-              shrinkWrap: true,
-              gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-                crossAxisCount: 5,
-                childAspectRatio: 1,
-                crossAxisSpacing: 10,
-                mainAxisSpacing: 10,
-              ),
-              itemCount: emojis.length,
-              itemBuilder: (context, index) {
-                return InkWell(
-                  onTap: () {
-                    Navigator.pop(context, emojis[index]);
-                  },
-                  child: Container(
-                    decoration: BoxDecoration(
-                      border: Border.all(color: Colors.grey[300]!),
-                      borderRadius: BorderRadius.circular(8),
-                    ),
-                    child: Center(
-                      child: Text(
-                        emojis[index],
-                        style: TextStyle(fontSize: 24),
-                      ),
-                    ),
-                  ),
-                );
-              },
-            ),
-          ),
-        );
-      },
+      builder: (_) => _AvatarPicker(selected: _emoji),
     );
+    if (!mounted || choice == null || choice == _emoji) return;
+    HapticFeedback.selectionClick();
+    setState(() => _emoji = choice);
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString('selectedEmoji', choice);
+  }
 
-    if (selectedEmoji != null) {
-      setState(() {
-        _selectedEmoji = selectedEmoji;
-      });
-      await _saveSelectedEmoji(selectedEmoji);
+  Future<void> _openRideSettings() async {
+    await Navigator.push(
+        context, MaterialPageRoute(builder: (_) => const RideSettingsPage()));
+    final prefs = await SharedPreferences.getInstance();
+    if (mounted) {
+      setState(() =>
+          _autoReservation = prefs.getBool('autoReservationEnabled') ?? false);
+    }
+  }
+
+  Future<void> _logout() async {
+    if (_loggingOut) return;
+    setState(() => _loggingOut = true);
+    final authProvider = context.read<AuthProvider>();
+    final navigator = Navigator.of(context);
+    try {
+      // Invalidate the session before clearing its caches. Any work still in
+      // flight can then discard stale results instead of recreating these keys.
+      try {
+        await authProvider.logout();
+      } finally {
+        final prefs = await SharedPreferences.getInstance();
+        await Future.wait([
+          for (final key in const [
+            'isLoggedIn',
+            'username',
+            'password',
+            'name',
+            'studentId',
+            'college',
+            'selectedEmoji',
+            'cachedRideHistory',
+            'cachedReservedBuses',
+            'lastDauSentDate',
+            'selected_time_range',
+            'isBrightnessEnhanced',
+          ])
+            prefs.remove(key),
+        ]);
+      }
+      // A tab switch can dispose SettingsPage while the credential store is
+      // still clearing. Do not leave a signed-out tab or detail page behind.
+      if (!navigator.mounted) return;
+      navigator.pushAndRemoveUntil(
+          MaterialPageRoute(builder: (_) => LoginPage()), (_) => false);
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _loggingOut = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('退出登录失败，请重试')),
+      );
     }
   }
 
   @override
   Widget build(BuildContext context) {
-    final authProvider = context.watch<AuthProvider>();
     final theme = Theme.of(context);
+    final preferences = context.watch<ThemeProvider?>();
+    final mode = preferences?.themeMode;
+    final screen = MediaQuery.sizeOf(context);
+    final roomy = screen.width >= 640 && screen.height >= 520;
+    final color = preferences == null
+        ? null
+        : themeSwatchTitle(preferences.selectedColor);
+    return SettingsLayout(
+      title: '设置',
+      root: true,
+      primary: SettingsSection(
+        inset: 0,
+        children: [
+          _Profile(
+            roomy: roomy,
+            name: _name,
+            college: _college,
+            studentId: _studentId,
+            emoji: _emoji,
+            onEdit: _selectEmoji,
+          ),
+          SettingsRow(
+            icon: CupertinoIcons.chart_bar_alt_fill,
+            label: '预约历史',
+            note: roomy ? '查看常用班次与出行趋势' : null,
+            onTap: () => Navigator.push(context,
+                MaterialPageRoute(builder: (_) => VisualizationSettingsPage())),
+          ),
+        ],
+      ),
+      secondary:
+          Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        SettingsSection(inset: 54, children: [
+          SettingsRow(
+            label: '乘车设置',
+            icon: Icons.directions_bus_outlined,
+            note: roomy ? (_autoReservation ? '自动预约已开启' : '自动预约与乘车码亮度') : null,
+            accessory:
+                !roomy && _autoReservation ? const Text('自动预约已开启') : null,
+            onTap: _openRideSettings,
+          ),
+          SettingsRow(
+            label: '主题设置',
+            icon: CupertinoIcons.paintbrush,
+            note: roomy && mode != null
+                ? [themeModeTitle(mode), if (color != null) color].join(' · ')
+                : null,
+            accessory: roomy || mode == null
+                ? null
+                : Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(Icons.circle,
+                          color: theme.colorScheme.primary, size: 10),
+                      const SizedBox(width: 7),
+                      Flexible(child: Text(themeModeTitle(mode))),
+                    ],
+                  ),
+            onTap: () => Navigator.push(context,
+                MaterialPageRoute(builder: (_) => const ThemeSettingsPage())),
+          ),
+        ]),
+        const SizedBox(height: 20),
+        SettingsSection(inset: 54, children: [
+          SettingsRow(
+            label: '帮助中心',
+            note: roomy ? '常见问题与用户反馈' : null,
+            icon: CupertinoIcons.question_circle,
+            onTap: () => Navigator.push(
+                context, MaterialPageRoute(builder: (_) => const HelpPage())),
+          ),
+          SettingsRow(
+            label: '关于应用',
+            note: roomy ? '检查更新与查看源码' : null,
+            icon: CupertinoIcons.info_circle,
+            onTap: () => Navigator.push(
+                context, MaterialPageRoute(builder: (_) => const AboutPage())),
+          ),
+        ]),
+        const SizedBox(height: 20),
+        TextButton(
+          style: TextButton.styleFrom(
+            foregroundColor: theme.colorScheme.error,
+            minimumSize: const Size(0, 48),
+          ),
+          onPressed: _loggingOut ? null : _logout,
+          child: Text(_loggingOut ? '正在退出…' : '退出登录'),
+        ),
+      ]),
+    );
+  }
+}
 
-    return Scaffold(
-      backgroundColor: theme.colorScheme.surface,
-      body: SafeArea(
-        child: ListView(
+class _Profile extends StatelessWidget {
+  const _Profile({
+    required this.roomy,
+    required this.name,
+    required this.college,
+    required this.studentId,
+    required this.emoji,
+    required this.onEdit,
+  });
+
+  final bool roomy;
+  final String name;
+  final String college;
+  final String studentId;
+  final String emoji;
+  final VoidCallback onEdit;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final dark = theme.brightness == Brightness.dark;
+    final avatar = Tooltip(
+      message: '更换头像',
+      child: Semantics(
+        button: true,
+        child: InkWell(
+          onTap: onEdit,
+          customBorder: const CircleBorder(),
+          child: Stack(children: [
+            CircleAvatar(
+              backgroundColor: colors.surface,
+              radius: roomy ? 36 : 30,
+              child: Text(emoji,
+                  textScaler: TextScaler.noScaling,
+                  style: TextStyle(fontSize: roomy ? 39 : 32)),
+            ),
+            Positioned(
+                right: 0,
+                bottom: 0,
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    color: colors.primary,
+                    border: Border.all(color: colors.surface, width: 1.5),
+                  ),
+                  child: Padding(
+                    padding: const EdgeInsets.all(4),
+                    child: Icon(CupertinoIcons.pencil,
+                        color: colors.onPrimary, size: 13),
+                  ),
+                )),
+          ]),
+        ),
+      ),
+    );
+
+    final details =
+        Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      Text(name.isEmpty ? '我的账户' : name,
+          style: roomy
+              ? theme.textTheme.headlineSmall
+              : theme.textTheme.titleLarge),
+      if (college.isNotEmpty) ...[
+        const SizedBox(height: 4),
+        Text(college,
+            style:
+                roomy ? theme.textTheme.bodyLarge : theme.textTheme.bodyMedium),
+      ],
+      if (studentId.isNotEmpty) ...[
+        const SizedBox(height: 3),
+        Text(studentId,
+            style: theme.textTheme.bodySmall?.copyWith(
+              letterSpacing: .45,
+              color: colors.onSurfaceVariant,
+              fontFeatures: const [FontFeature.tabularFigures()],
+            )),
+      ],
+    ]);
+
+    return LayoutBuilder(builder: (context, bounds) {
+      final portrait = roomy && bounds.maxWidth < 500;
+      final stacked = portrait ||
+          bounds.maxWidth < 300 ||
+          MediaQuery.textScalerOf(context).scale(16) > 20;
+      final artWidth = roomy
+          ? (bounds.maxWidth * (portrait ? .71 : .46)).clamp(158.0, 276.0)
+          : (bounds.maxWidth * .48).clamp(110.0, 196.0);
+      return Ink(
+        color: colors.primary.withValues(alpha: dark ? .105 : .062),
+        child: Stack(
+          alignment: Alignment.centerLeft,
           children: [
-            // 个人信息区域
+            Positioned(
+              right: 0,
+              bottom: 0,
+              child: SizedBox(
+                  width: artWidth,
+                  child: CampusVignette(ink: colors.primary, dark: dark)),
+            ),
             Container(
-              padding: EdgeInsets.fromLTRB(24, 32, 24, 24),
-              child: Column(
-                children: [
-                  GestureDetector(
-                    onTap: _selectEmoji,
-                    child: Container(
-                      width: 80,
-                      height: 80,
-                      decoration: BoxDecoration(
-                        shape: BoxShape.circle,
-                        color: theme.colorScheme.primaryContainer,
-                        boxShadow: [
-                          BoxShadow(
-                            color: theme.colorScheme.primary
-                                .withAlpha((0.2 * 255).toInt()),
-                            blurRadius: 20,
-                            offset: Offset(0, 4),
-                          ),
-                        ],
-                      ),
-                      child: Center(
-                        child: Text(
-                          _selectedEmoji,
-                          style: TextStyle(fontSize: 40),
-                        ),
-                      ),
-                    ),
-                  ),
-                  SizedBox(height: 16),
-                  Text(
-                    name,
-                    style: theme.textTheme.headlineSmall?.copyWith(
-                      fontWeight: FontWeight.bold,
-                    ),
-                  ),
-                  SizedBox(height: 4),
-                  Text(
-                    college,
-                    style: theme.textTheme.titleMedium?.copyWith(
-                      color: theme.colorScheme.onSurface
-                          .withAlpha((0.8 * 255).toInt()),
-                    ),
-                  ),
-                  SizedBox(height: 4),
-                  Text(
-                    'ID: $studentId',
-                    style: theme.textTheme.bodyMedium?.copyWith(
-                      color: theme.colorScheme.onSurface
-                          .withAlpha((0.6 * 255).toInt()),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-
-            // 设置选项组
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 16),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Padding(
-                    padding: const EdgeInsets.only(left: 16, bottom: 8),
-                    child: Text(
-                      '应用设置',
-                      style: theme.textTheme.titleSmall?.copyWith(
-                        color: theme.colorScheme.primary,
-                        fontWeight: FontWeight.bold,
-                      ),
-                    ),
-                  ),
-                  Card(
-                    elevation: 0,
-                    color: theme.colorScheme.surfaceContainerHighest
-                        .withAlpha((0.3 * 255).toInt()),
-                    child: Column(
+              constraints: BoxConstraints(
+                  minHeight: portrait ? 254 : (roomy ? 202 : 142)),
+              alignment: Alignment.centerLeft,
+              padding:
+                  EdgeInsets.fromLTRB(roomy ? 24 : 18, 22, artWidth * .6, 22),
+              child: stacked
+                  ? Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        _buildSettingOption(
-                          title: '主题设置',
-                          icon: Icons.palette_outlined,
-                          onTap: () => Navigator.push(
-                            context,
-                            MaterialPageRoute(
-                                builder: (context) => ThemeSettingsPage()),
-                          ),
-                        ),
-                        Divider(height: 1, indent: 56),
-                        _buildSettingOption(
-                          title: '乘车设置',
-                          icon: Icons.directions_bus_outlined,
-                          onTap: () => Navigator.push(
-                            context,
-                            MaterialPageRoute(
-                                builder: (context) => RideSettingsPage()),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                  SizedBox(height: 24),
-                  Padding(
-                    padding: const EdgeInsets.only(left: 16, bottom: 8),
-                    child: Text(
-                      '信息与帮助',
-                      style: theme.textTheme.titleSmall?.copyWith(
-                        color: theme.colorScheme.primary,
-                        fontWeight: FontWeight.bold,
-                      ),
-                    ),
-                  ),
-                  Card(
-                    elevation: 0,
-                    color: theme.colorScheme.surfaceContainerHighest
-                        .withAlpha((0.3 * 255).toInt()),
-                    child: Column(
-                      children: [
-                        _buildSettingOption(
-                          title: '预约历史',
-                          icon: Icons.history_outlined,
-                          onTap: () => Navigator.push(
-                            context,
-                            MaterialPageRoute(
-                                builder: (context) =>
-                                    VisualizationSettingsPage()),
-                          ),
-                        ),
-                        Divider(height: 1, indent: 56),
-                        _buildSettingOption(
-                          title: '帮助中心',
-                          icon: Icons.help_outline,
-                          onTap: () => Navigator.push(
-                            context,
-                            MaterialPageRoute(builder: (context) => HelpPage()),
-                          ),
-                        ),
-                        Divider(height: 1, indent: 56),
-                        _buildSettingOption(
-                          title: '关于应用',
-                          icon: Icons.info_outline,
-                          onTap: () => Navigator.push(
-                            context,
-                            MaterialPageRoute(
-                                builder: (context) => AboutPage()),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ],
-              ),
-            ),
-
-            // 退出登录按钮
-            Padding(
-              padding: const EdgeInsets.all(24.0),
-              child: FilledButton.tonal(
-                onPressed: () async {
-                  final navigator = Navigator.of(context);
-                  await _clearUserInfo();
-                  await authProvider.logout();
-                  if (!mounted) return;
-                  navigator.pushReplacement(
-                    MaterialPageRoute(builder: (_) => LoginPage()),
-                  );
-                },
-                style: FilledButton.styleFrom(
-                  minimumSize: Size(double.infinity, 52),
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                ),
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    Icon(Icons.logout, size: 20),
-                    SizedBox(width: 8),
-                    Text('退出登录'),
-                  ],
-                ),
-              ),
+                          avatar,
+                          SizedBox(height: portrait ? 22 : 12),
+                          details,
+                        ])
+                  : Row(children: [
+                      avatar,
+                      const SizedBox(width: 13),
+                      Expanded(child: details),
+                    ]),
             ),
           ],
         ),
-      ),
-    );
+      );
+    });
   }
+}
 
-  Widget _buildSettingOption({
-    required String title,
-    required IconData icon,
-    required VoidCallback onTap,
-  }) {
+class _AvatarPicker extends StatelessWidget {
+  const _AvatarPicker({required this.selected});
+  final String selected;
+  static const _choices = [
+    '🐴',
+    '😀',
+    '😎',
+    '🎉',
+    '🚀',
+    '🐼',
+    '🦄',
+    '🐶',
+    '🐱',
+    '🦊',
+    '🦁',
+    '🐯',
+    '🐨',
+    '🐻',
+    '🐸',
+    '🐙',
+    '🐵',
+    '🐷',
+    '🐮',
+    '🐔',
+    '🦉',
+    '🦇',
+    '🦋',
+    '🐝',
+    '🐞',
+  ];
+
+  @override
+  Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    return ListTile(
-      contentPadding: EdgeInsets.symmetric(horizontal: 20, vertical: 4),
-      leading: Icon(
-        icon,
-        color: theme.colorScheme.primary,
-        size: 24,
-      ),
-      title: Text(
-        title,
-        style: theme.textTheme.bodyLarge?.copyWith(
-          fontWeight: FontWeight.w500,
+    final colors = theme.colorScheme;
+    return Dialog(
+      backgroundColor: colors.surface,
+      insetPadding: const EdgeInsets.all(18),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
+      child: SizedBox(
+        width: 324,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(14, 10, 14, 18),
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            Row(children: [
+              const SizedBox(width: 6),
+              Expanded(child: Text('更换头像', style: theme.textTheme.titleLarge)),
+              IconButton(
+                tooltip: MaterialLocalizations.of(context).closeButtonTooltip,
+                icon: const Icon(CupertinoIcons.xmark_circle_fill),
+                color: colors.onSurfaceVariant,
+                onPressed: () => Navigator.pop(context),
+              ),
+            ]),
+            const SizedBox(height: 8),
+            Flexible(
+              child: GridView.count(
+                shrinkWrap: true,
+                crossAxisCount: 5,
+                mainAxisSpacing: 4,
+                crossAxisSpacing: 4,
+                children: [
+                  for (final emoji in _choices)
+                    Semantics(
+                      button: true,
+                      selected: emoji == selected,
+                      child: Material(
+                        color: emoji == selected
+                            ? colors.primary.withValues(alpha: .12)
+                            : Colors.transparent,
+                        shape: CircleBorder(
+                            side: emoji == selected
+                                ? BorderSide(color: colors.primary, width: 1.6)
+                                : BorderSide.none),
+                        clipBehavior: Clip.antiAlias,
+                        child: InkWell(
+                          onTap: () => Navigator.pop(context, emoji),
+                          child: Center(
+                              child: Text(emoji,
+                                  textScaler: TextScaler.noScaling,
+                                  style: const TextStyle(fontSize: 27))),
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ]),
         ),
       ),
-      trailing: Icon(
-        Icons.chevron_right_rounded,
-        color: theme.colorScheme.onSurfaceVariant,
-        size: 20,
-      ),
-      onTap: onTap,
     );
-  }
-
-  Future<void> _clearUserInfo() async {
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.remove('isLoggedIn');
-    await prefs.remove('username');
-    await prefs.remove('password');
-    await prefs.remove('name');
-    await prefs.remove('studentId');
-    await prefs.remove('college');
-    await prefs.remove('selectedEmoji');
-    await prefs.remove('cachedRideHistory');
-    await prefs.remove('lastDauSentDate');
-    await prefs.remove('selected_time_range');
-    // await prefs.remove('autoReservationEnabled');
-    // await prefs.remove('safariStyleEnabled');
-    await prefs.remove('isBrightnessEnhanced');
   }
 }

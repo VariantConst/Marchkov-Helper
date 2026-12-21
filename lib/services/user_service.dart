@@ -10,6 +10,9 @@ class UserService {
   UserService(this.authProvider);
 
   Future<Map<String, String>> fetchUserInfo() async {
+    final owner = authProvider.username;
+    bool sameAccount() =>
+        authProvider.isLoggedIn && authProvider.username == owner;
     final prefs = await SharedPreferences.getInstance();
     final name = prefs.getString('name');
     final studentId = prefs.getString('studentId');
@@ -24,7 +27,9 @@ class UserService {
     }
 
     // 如果本地没有数据，则从网络获取
+    if (!sameAccount()) return const {};
     final cookies = await authProvider.getLatestCookies();
+    if (!sameAccount()) return const {};
     final response = await http.get(
       Uri.parse(
           'https://wproc.pku.edu.cn/site/reservation/get-sign-qrcode?type=1&resource_id=7&text=22:00'),
@@ -33,6 +38,9 @@ class UserService {
       },
     );
 
+    // A successful response for a signed-out account must not repopulate the
+    // next user's profile. Start all writes before yielding to another event.
+    if (!sameAccount()) return const {};
     if (response.statusCode == 200) {
       final data = json.decode(response.body);
       if (isSuccessfulWprocResponse(data)) {
@@ -44,10 +52,10 @@ class UserService {
           'college': userInfo[2],
         };
 
-        // 保存到本地
-        await prefs.setString('name', result['name']!);
-        await prefs.setString('studentId', result['studentId']!);
-        await prefs.setString('college', result['college']!);
+        await Future.wait([
+          for (final entry in result.entries)
+            prefs.setString(entry.key, entry.value),
+        ]);
 
         return result;
       }

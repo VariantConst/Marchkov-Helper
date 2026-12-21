@@ -1,575 +1,258 @@
+import 'dart:math' as math;
 import 'package:flutter/material.dart';
-import 'package:fl_chart/fl_chart.dart';
+
 import '../../models/ride_info.dart';
-import 'dart:math' show max;
+import 'history_data.dart';
+import 'history_layout.dart';
+import 'yearly_summary/summary_violation_pie_chart.dart';
 
-class CheckedInReservedPieChart extends StatefulWidget {
-  final List<RideInfo> rides;
-
-  CheckedInReservedPieChart({required this.rides});
+class CheckedInReservedPieChart extends StatelessWidget {
+  CheckedInReservedPieChart({super.key, required List<RideInfo> rides})
+      : history = RideHistory(rides);
+  const CheckedInReservedPieChart.fromHistory(this.history, {super.key});
+  final RideHistory history;
 
   @override
-  State<CheckedInReservedPieChart> createState() =>
-      _CheckedInReservedPieChartState();
+  Widget build(BuildContext context) {
+    if (history.classified == 0) {
+      return const EmptyReport('暂无可统计的预约', detail: '仅统计有签到结果的班次。');
+    }
+    return HistorySpread(
+      fraction: .44,
+      first: ReportPaper(
+          child:
+              Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        ReportHeading('违约率饼图', detail: '${history.classified} 次预约'),
+        const SizedBox(height: 18),
+        SummaryViolationPieChart(
+            totalRides: history.classified, violationCount: history.missed),
+      ])),
+      second: _RollingTrend(points: history.trend),
+    );
+  }
 }
 
-class _CheckedInReservedPieChartState extends State<CheckedInReservedPieChart> {
-  Map<String, dynamic>? _chartData;
-  int? _touchedIndex;
-  Map<DateTime, List<RideInfo>>? _dailyRides;
-  List<FlSpot>? _violationRateSpots;
-  double? _maxViolationRate;
+class _RollingTrend extends StatefulWidget {
+  const _RollingTrend({required this.points});
+  final List<DayRate> points;
+  @override
+  State<_RollingTrend> createState() => _RollingTrendState();
+}
+
+class _RollingTrendState extends State<_RollingTrend> {
+  int? _selected;
 
   @override
-  void initState() {
-    super.initState();
-    _processRideData();
-  }
-
-  void _processRideData() {
-    if (widget.rides.isEmpty) {
-      _dailyRides = {};
-      _violationRateSpots = [];
-      _maxViolationRate = 0;
-      return;
+  void didUpdateWidget(_RollingTrend oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.points != widget.points && _selected != null) {
+      final date = oldWidget.points[_selected!].date;
+      final match = widget.points.indexWhere((point) => point.date == date);
+      _selected = match < 0 ? null : match;
     }
-
-    // 按日期分组rides
-    _dailyRides = {};
-    for (var ride in widget.rides) {
-      final date = DateTime.parse(ride.appointmentTime.split(' ')[0]);
-      final normalizedDate = DateTime(date.year, date.month, date.day);
-      _dailyRides![normalizedDate] ??= [];
-      _dailyRides![normalizedDate]!.add(ride);
-    }
-
-    // 计算每日违约率
-    final List<MapEntry<DateTime, double>> dailyRates = [];
-    _dailyRides!.forEach((date, rides) {
-      final violations = rides.where((r) => r.statusName == '已预约').length;
-      final rate = rides.isEmpty ? 0.0 : violations / rides.length.toDouble();
-      dailyRates.add(MapEntry(date, rate));
-    });
-
-    // 按日期排序
-    dailyRates.sort((a, b) => a.key.compareTo(b.key));
-
-    // 计算30天移动平均
-    _violationRateSpots = [];
-    for (int i = 0; i < dailyRates.length; i++) {
-      final startIdx = i >= 29 ? i - 29 : 0;
-      final window = dailyRates.sublist(startIdx, i + 1);
-      final avgRate =
-          window.map((e) => e.value).reduce((a, b) => a + b) / window.length;
-
-      // 将日期转换为x轴上的位置（使用距今天数）
-      final daysFromStart =
-          dailyRates[i].key.difference(dailyRates.first.key).inDays.toDouble();
-      _violationRateSpots!.add(FlSpot(daysFromStart, avgRate));
-    }
-
-    _maxViolationRate = _violationRateSpots!.map((spot) => spot.y).reduce(max);
-    if (_maxViolationRate == 0) _maxViolationRate = 1.0;
-  }
-
-  void _showLineTooltip(BuildContext context, LineTouchResponse touchResponse) {
-    if (!touchResponse.lineBarSpots!.isNotEmpty) {
-      return;
-    }
-
-    final spot = touchResponse.lineBarSpots!.first;
-    final firstDate = _dailyRides!.keys.reduce((a, b) => a.isBefore(b) ? a : b);
-    firstDate.add(Duration(days: spot.x.toInt()));
-  }
-
-  Widget _buildLineChart(BuildContext context) {
-    if (_violationRateSpots == null || _violationRateSpots!.isEmpty) {
-      return SizedBox.shrink();
-    }
-
-    final theme = Theme.of(context);
-    final lastLabelPosition = (_violationRateSpots!.last.x / 30).floor() * 30;
-
-    return Container(
-      padding: EdgeInsets.fromLTRB(8, 16, 12, 16),
-      child: LineChart(
-        LineChartData(
-          lineTouchData: LineTouchData(
-            enabled: true,
-            touchCallback: (event, response) {
-              if (response == null || response.lineBarSpots == null) {
-                return;
-              }
-              if (event is FlTapUpEvent || event is FlPanUpdateEvent) {
-                _showLineTooltip(context, response);
-              }
-            },
-            touchTooltipData: LineTouchTooltipData(
-              tooltipRoundedRadius: 8,
-              tooltipPadding: EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-              tooltipMargin: 4,
-              getTooltipItems: (touchedSpots) {
-                return touchedSpots.map((LineBarSpot touchedSpot) {
-                  return LineTooltipItem(
-                    '${(touchedSpot.y * 100).toStringAsFixed(1)}%',
-                    theme.textTheme.labelSmall!.copyWith(
-                      color: theme.colorScheme.onSecondaryContainer,
-                      fontWeight: FontWeight.w500,
-                    ),
-                  );
-                }).toList();
-              },
-            ),
-            getTouchedSpotIndicator:
-                (LineChartBarData barData, List<int> indicators) {
-              return indicators.map((int index) {
-                return TouchedSpotIndicatorData(
-                  FlLine(
-                    color: theme.colorScheme.secondary
-                        .withAlpha((0.2 * 255).toInt()),
-                    strokeWidth: 2,
-                    dashArray: [4, 4],
-                  ),
-                  FlDotData(
-                    getDotPainter: (spot, percent, barData, index) =>
-                        FlDotCirclePainter(
-                      radius: 4,
-                      color: theme.colorScheme.secondary,
-                      strokeWidth: 2,
-                      strokeColor: theme.colorScheme.surface,
-                    ),
-                  ),
-                );
-              }).toList();
-            },
-          ),
-          gridData: FlGridData(
-            show: true,
-            drawVerticalLine: true,
-            horizontalInterval: 0.2,
-            verticalInterval: 30,
-            getDrawingHorizontalLine: (value) {
-              return FlLine(
-                color: theme.colorScheme.outlineVariant
-                    .withAlpha((0.3 * 255).toInt()),
-                strokeWidth: 1,
-                dashArray: [4, 4],
-              );
-            },
-            getDrawingVerticalLine: (value) {
-              return FlLine(
-                color: theme.colorScheme.outlineVariant
-                    .withAlpha((0.3 * 255).toInt()),
-                strokeWidth: 1,
-                dashArray: [4, 4],
-              );
-            },
-          ),
-          titlesData: FlTitlesData(
-            show: true,
-            bottomTitles: AxisTitles(
-              sideTitles: SideTitles(
-                showTitles: true,
-                reservedSize: 24,
-                interval: 30,
-                getTitlesWidget: (value, meta) {
-                  if (value > lastLabelPosition) return const SizedBox.shrink();
-
-                  if (_violationRateSpots!.isEmpty) return const Text('');
-                  final firstDate =
-                      _dailyRides!.keys.reduce((a, b) => a.isBefore(b) ? a : b);
-                  final date = firstDate.add(Duration(days: value.toInt()));
-                  return Padding(
-                    padding: const EdgeInsets.only(top: 8.0),
-                    child: Text(
-                      '${date.month}月',
-                      style: theme.textTheme.bodySmall?.copyWith(
-                        color: theme.colorScheme.onSurfaceVariant,
-                        fontSize: 10,
-                      ),
-                    ),
-                  );
-                },
-              ),
-            ),
-            leftTitles: AxisTitles(
-              sideTitles: SideTitles(
-                showTitles: true,
-                interval: 0.2,
-                reservedSize: 32,
-                getTitlesWidget: (value, meta) {
-                  return Text(
-                    '${(value * 100).toInt()}%',
-                    style: theme.textTheme.bodySmall?.copyWith(
-                      color: theme.colorScheme.onSurfaceVariant,
-                      fontSize: 10,
-                    ),
-                  );
-                },
-              ),
-            ),
-            rightTitles: AxisTitles(sideTitles: SideTitles(showTitles: false)),
-            topTitles: AxisTitles(sideTitles: SideTitles(showTitles: false)),
-          ),
-          borderData: FlBorderData(
-            show: true,
-            border: Border(
-              bottom: BorderSide(
-                color: theme.colorScheme.outlineVariant
-                    .withAlpha((0.5 * 255).toInt()),
-                width: 1,
-              ),
-              left: BorderSide(
-                color: theme.colorScheme.outlineVariant
-                    .withAlpha((0.5 * 255).toInt()),
-                width: 1,
-              ),
-            ),
-          ),
-          lineBarsData: [
-            LineChartBarData(
-              spots: _violationRateSpots!,
-              isCurved: false,
-              color: theme.colorScheme.secondary,
-              barWidth: 2,
-              dotData: FlDotData(show: false),
-              belowBarData: BarAreaData(
-                show: true,
-                color:
-                    theme.colorScheme.secondary.withAlpha((0.1 * 255).toInt()),
-              ),
-            ),
-          ],
-          minY: 0,
-          maxY: (_maxViolationRate! * 1.2).clamp(0.0, 1.0),
-          minX: 0,
-          maxX: _violationRateSpots!.last.x,
-        ),
-      ),
-    );
-  }
-
-  Widget _buildLineChartHeader(BuildContext context) {
-    final theme = Theme.of(context);
-
-    return Padding(
-      padding: EdgeInsets.fromLTRB(16, 16, 16, 0),
-      child: Text(
-        '30天移动平均违约率',
-        style: theme.textTheme.titleSmall?.copyWith(
-          color: theme.colorScheme.onSurfaceVariant,
-        ),
-      ),
-    );
-  }
-
-  void _showDetails(BuildContext context, int index, Offset tapPosition) {
-    if (index < 0 || index >= (_chartData?['sections']?.length ?? 0)) {
-      return;
-    }
-
-    final theme = Theme.of(context);
-    final data = _chartData!['sections'][index];
-
-    final RenderBox overlay =
-        Overlay.of(context).context.findRenderObject() as RenderBox;
-    final size = overlay.size;
-
-    const double tooltipWidth = 120.0;
-    const double tooltipHeight = 80.0;
-
-    double dx = tapPosition.dx - (tooltipWidth / 2);
-    double dy = tapPosition.dy - tooltipHeight - 8;
-
-    if (dx + tooltipWidth > size.width - 8) {
-      dx = size.width - tooltipWidth - 8;
-    }
-    if (dx < 8) dx = 8;
-
-    if (dy < 8) {
-      dy = tapPosition.dy + 8;
-    }
-
-    showDialog(
-      context: context,
-      barrierColor: Colors.transparent,
-      builder: (context) {
-        return Stack(
-          children: [
-            Positioned.fill(
-              child: GestureDetector(
-                onTapDown: (_) => Navigator.of(context).pop(),
-                child: Container(color: Colors.transparent),
-              ),
-            ),
-            Positioned(
-              left: dx,
-              top: dy,
-              child: Material(
-                color: Colors.transparent,
-                child: Container(
-                  width: tooltipWidth,
-                  padding: EdgeInsets.all(12),
-                  decoration: BoxDecoration(
-                    color: theme.colorScheme.surface,
-                    borderRadius: BorderRadius.circular(12),
-                    boxShadow: [
-                      BoxShadow(
-                        color: theme.colorScheme.shadow
-                            .withAlpha((0.08 * 255).toInt()),
-                        blurRadius: 8,
-                        offset: Offset(0, 4),
-                      ),
-                    ],
-                  ),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Text(
-                        data['title'],
-                        style: theme.textTheme.bodySmall?.copyWith(
-                          color: theme.colorScheme.onSurfaceVariant,
-                        ),
-                      ),
-                      SizedBox(height: 4),
-                      Text(
-                        '${data['count']}次',
-                        style: theme.textTheme.titleMedium?.copyWith(
-                          color: data['color'],
-                          fontWeight: FontWeight.bold,
-                        ),
-                      ),
-                      Text(
-                        '${data['percentage'].toStringAsFixed(1)}%',
-                        style: theme.textTheme.bodySmall?.copyWith(
-                          color: theme.colorScheme.onSurfaceVariant,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            ),
-          ],
-        );
-      },
-    );
   }
 
   @override
   Widget build(BuildContext context) {
-    _chartData ??= _preparePieData(context);
-    final theme = Theme.of(context);
-
-    if (_chartData == null) {
-      return Center(child: CircularProgressIndicator());
+    final colors = Theme.of(context).colorScheme;
+    final data = widget.points;
+    final index = _selected ?? data.length - 1;
+    final point = data[index];
+    final days = calendarDistance(data.first.date, data.last.date);
+    final top =
+        (data.map((p) => p.rate).reduce(math.max) * 5).ceil().clamp(1, 5) * 20;
+    void select(int i) {
+      if (i >= 0 && i < data.length && i != index) {
+        setState(() => _selected = i);
+      }
     }
 
-    return Column(
-      children: [
-        // 饼图标题
-        Padding(
-          padding: EdgeInsets.fromLTRB(16, 16, 16, 0),
-          child: Text(
-            '违约率饼图',
-            style: theme.textTheme.titleSmall?.copyWith(
-              color: theme.colorScheme.onSurfaceVariant,
-            ),
-          ),
-        ),
-        // 上半部分（饼图）- 占比增加到0.4
-        SizedBox(
-          height: MediaQuery.of(context).size.height * 0.4,
-          child: Column(
-            children: [
-              // 饼图
-              Expanded(
-                child: Padding(
-                  padding: EdgeInsets.fromLTRB(16, 16, 16, 8),
-                  child: PieChart(
-                    PieChartData(
-                      sections: _chartData!['sections']
-                          .asMap()
-                          .entries
-                          .map<PieChartSectionData>((entry) {
-                        final index = entry.key;
-                        final data = entry.value;
-                        final isTouched = index == _touchedIndex;
-                        final radius = isTouched ? 60.0 : 50.0;
+    String describe(DayRate rate) =>
+        '${dateOf(rate.date)}，${percentage(rate.missed, rate.total)}';
+    final back = index > 0 ? () => select(index - 1) : null;
+    final forward = index + 1 < data.length ? () => select(index + 1) : null;
+    return ReportPaper(
+        child:
+            Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      const ReportHeading('30 天滚动违约率'),
+      const SizedBox(height: 12),
+      Wrap(
+          alignment: WrapAlignment.spaceBetween,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          spacing: 10,
+          children: [
+            Text(percentage(point.missed, point.total),
+                style: numberStyle(context, size: 30)),
+            Text('${point.total} 次预约中违约 ${point.missed} 次',
+                style: captionStyle(context)),
+          ]),
+      const SizedBox(height: 22),
+      if (data.length > 1)
+        Semantics(
+            label: '30 天滚动违约率',
+            value: describe(point),
+            excludeSemantics: true,
+            increasedValue: forward == null ? null : describe(data[index + 1]),
+            decreasedValue: back == null ? null : describe(data[index - 1]),
+            onIncrease: forward,
+            onDecrease: back,
+            child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              SizedBox(
+                  height: 178,
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    crossAxisAlignment: CrossAxisAlignment.end,
+                    children: [
+                      for (final value in [top, top ~/ 2, 0])
+                        Text('$value%',
+                            style: captionStyle(context).merge(figureStyle))
+                    ],
+                  )),
+              const SizedBox(width: 12),
+              Expanded(child: LayoutBuilder(builder: (context, constraints) {
+                void locate(Offset p) {
+                  final target = p.dx / constraints.maxWidth * days;
+                  int near = 0;
+                  for (int i = 1; i < data.length; i++) {
+                    if ((calendarDistance(data.first.date, data[i].date) -
+                                target)
+                            .abs() <
+                        (calendarDistance(data.first.date, data[near].date) -
+                                target)
+                            .abs()) {
+                      near = i;
+                    }
+                  }
+                  select(near);
+                }
 
-                        return PieChartSectionData(
-                          color: data['color'],
-                          value: data['percentage'],
-                          title: '',
-                          radius: radius,
-                          titlePositionPercentageOffset: 1.6,
-                        );
-                      }).toList(),
-                      sectionsSpace: 2,
-                      centerSpaceRadius: 40,
-                      pieTouchData: PieTouchData(
-                        enabled: true,
-                        touchCallback: (FlTouchEvent event, pieTouchResponse) {
-                          if (event.runtimeType == FlTapUpEvent) {
-                            final touchedSection =
-                                pieTouchResponse?.touchedSection;
-                            if (touchedSection == null) {
-                              setState(() {
-                                _touchedIndex = null;
-                              });
-                              return;
-                            }
-
-                            final sectionIndex =
-                                touchedSection.touchedSectionIndex;
-                            final RenderBox box =
-                                context.findRenderObject() as RenderBox;
-                            final Offset localPosition =
-                                (event as FlTapUpEvent).localPosition;
-                            final Offset globalPosition =
-                                box.localToGlobal(localPosition);
-
-                            setState(() {
-                              _touchedIndex = sectionIndex;
-                            });
-
-                            _showDetails(
-                              context,
-                              sectionIndex,
-                              globalPosition,
-                            );
-                          } else {
-                            setState(() {
-                              _touchedIndex = null;
-                            });
-                          }
-                        },
-                      ),
-                    ),
+                return Column(children: [
+                  const SizedBox(height: 9),
+                  GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onTapUp: (event) => locate(event.localPosition),
+                    onLongPressStart: (event) => locate(event.localPosition),
+                    onLongPressMoveUpdate: (event) =>
+                        locate(event.localPosition),
+                    child: CustomPaint(
+                        size: Size(constraints.maxWidth, 160),
+                        painter: _TrendPainter(data, index, top, colors.primary,
+                            colors.outlineVariant, colors.surface)),
                   ),
-                ),
-              ),
-              // 图例移到底部
-              Container(
-                margin: EdgeInsets.fromLTRB(16, 0, 16, 16),
-                padding: EdgeInsets.symmetric(vertical: 12, horizontal: 16),
-                decoration: BoxDecoration(
-                  color: theme.colorScheme.surfaceContainer,
-                  borderRadius: BorderRadius.circular(12),
-                ),
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    _buildLegendItem(
-                      context,
-                      color: theme.colorScheme.primary,
-                      label: '已签到',
-                    ),
-                    SizedBox(width: 24),
-                    _buildLegendItem(
-                      context,
-                      color: theme.colorScheme.secondary,
-                      label: '已违约',
-                    ),
-                  ],
-                ),
-              ),
-            ],
-          ),
-        ),
-        Divider(height: 1),
-        // 下半部分（折线图）
-        _buildLineChartHeader(context),
+                  const SizedBox(height: 9),
+                  Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        for (final d in [data.first.date, data.last.date])
+                          Flexible(
+                              child: FittedBox(
+                                  fit: BoxFit.scaleDown,
+                                  child: Text('${d.year}/${d.month}/${d.day}',
+                                      style: captionStyle(context)
+                                          .merge(figureStyle)))),
+                      ]),
+                ]);
+              })),
+            ])),
+      const SizedBox(height: 8),
+      Row(children: [
+        IconButton(
+            tooltip: '上一个日期',
+            onPressed: back,
+            icon: const Icon(Icons.chevron_left_rounded)),
         Expanded(
-          child: Padding(
-            padding: EdgeInsets.symmetric(horizontal: 12),
-            child: _buildLineChart(context),
-          ),
-        ),
-      ],
-    );
+            child: Text(dateOf(point.date),
+                style: Theme.of(context).textTheme.titleSmall,
+                textAlign: TextAlign.center)),
+        IconButton(
+            tooltip: '下一个日期',
+            onPressed: forward,
+            icon: const Icon(Icons.chevron_right_rounded)),
+      ]),
+      const Divider(height: 1),
+      const SizedBox(height: 12),
+      Text('每个点统计当天及之前 29 天内的预约，只计入所选时间范围。', style: captionStyle(context)),
+    ]));
   }
+}
 
-  Widget _buildLegendItem(
-    BuildContext context, {
-    required Color color,
-    required String label,
-  }) {
-    final theme = Theme.of(context);
-    return Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Container(
-          width: 16,
-          height: 16,
-          decoration: BoxDecoration(
-            color: color,
-            borderRadius: BorderRadius.circular(4),
-          ),
-        ),
-        SizedBox(width: 8),
-        Text(
-          label,
-          style: theme.textTheme.bodySmall?.copyWith(
-            color: theme.colorScheme.onSurfaceVariant,
-            fontWeight: FontWeight.w500,
-          ),
-        ),
-      ],
-    );
-  }
+class _TrendPainter extends CustomPainter {
+  _TrendPainter(this.points, this.selected, this.top, this.color, this.rule,
+      this.canvasColor);
+  final List<DayRate> points;
+  final int selected, top;
+  final Color color, rule, canvasColor;
 
-  Map<String, dynamic> _preparePieData(BuildContext context) {
-    final theme = Theme.of(context);
-
-    int checkedInCount =
-        widget.rides.where((ride) => ride.statusName == '已签到').length;
-    int reservedCount =
-        widget.rides.where((ride) => ride.statusName == '已预约').length;
-
-    final total = checkedInCount + reservedCount;
-    if (total == 0) {
-      return {
-        'sections': [
-          {
-            'color': theme.colorScheme.surfaceContainerHighest,
-            'percentage': 100.0,
-            'title': '无数据',
-            'count': 0
-          }
-        ]
-      };
+  @override
+  void paint(Canvas canvas, Size size) {
+    final grid = Paint()
+      ..color = rule
+      ..strokeWidth = .7;
+    for (final y in [0.0, size.height / 2, size.height]) {
+      canvas.drawLine(Offset(0, y), Offset(size.width, y), grid);
     }
-
-    double checkedInPercentage = (checkedInCount / total) * 100;
-    double reservedPercentage = (reservedCount / total) * 100;
-
-    return {
-      'sections': [
-        {
-          'color': theme.colorScheme.primary,
-          'percentage': checkedInPercentage,
-          'title': '已签到',
-          'count': checkedInCount
-        },
-        {
-          'color': theme.colorScheme.secondary,
-          'percentage': reservedPercentage,
-          'title': '已违约',
-          'count': reservedCount
-        },
-      ]
-    };
+    final span = calendarDistance(points.first.date, points.last.date);
+    final coords = [
+      for (final point in points)
+        Offset(
+            size.width * calendarDistance(points.first.date, point.date) / span,
+            size.height * (1 - point.rate * 100 / top)),
+    ];
+    final stroke = Paint()
+      ..strokeWidth = 2.2
+      ..style = PaintingStyle.stroke
+      ..strokeJoin = StrokeJoin.round
+      ..color = color;
+    final shade = Paint()
+      ..shader = LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [
+            color.withValues(alpha: .19),
+            color.withValues(alpha: .015)
+          ]).createShader(Offset.zero & size);
+    final dot = Paint()..color = color;
+    // Avoid interpolating a trend across gaps longer than the rolling window.
+    int start = 0;
+    for (int end = 1; end <= coords.length; end++) {
+      if (end != coords.length &&
+          calendarDistance(points[end - 1].date, points[end].date) < 30) {
+        continue;
+      }
+      final segment = coords.sublist(start, end);
+      if (segment.length > 1) {
+        final path = Path()..addPolygon(segment, false);
+        canvas.drawPath(path, stroke);
+        path
+          ..lineTo(segment.last.dx, size.height)
+          ..lineTo(segment.first.dx, size.height)
+          ..close();
+        canvas.drawPath(path, shade);
+      }
+      if (segment.length < 15) {
+        for (final point in segment) {
+          canvas.drawCircle(point, 2.6, dot);
+        }
+      }
+      start = end;
+    }
+    final chosen = coords[selected];
+    canvas.drawLine(
+        Offset(chosen.dx, 0),
+        Offset(chosen.dx, size.height),
+        Paint()
+          ..color = color.withValues(alpha: .4)
+          ..strokeWidth = 1);
+    canvas.drawCircle(chosen, 6, Paint()..color = canvasColor);
+    canvas.drawCircle(chosen, 4.5, dot);
   }
 
   @override
-  void didUpdateWidget(CheckedInReservedPieChart oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (widget.rides != oldWidget.rides) {
-      _processRideData();
-      setState(() {
-        _chartData = _preparePieData(context);
-      });
-    }
-  }
+  bool shouldRepaint(_TrendPainter old) =>
+      old.points != points ||
+      old.selected != selected ||
+      old.color != color ||
+      old.rule != rule ||
+      old.canvasColor != canvasColor ||
+      old.top != top;
 }

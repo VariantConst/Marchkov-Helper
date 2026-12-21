@@ -1,208 +1,201 @@
+import 'dart:async';
+
+import 'package:flutter/cupertino.dart' show CupertinoIcons;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
-class HelpPage extends StatelessWidget {
+import 'settings_components.dart';
+
+class HelpPage extends StatefulWidget {
   const HelpPage({super.key});
 
   @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+  State<HelpPage> createState() => _HelpPageState();
+}
 
-    return Scaffold(
-      appBar: AppBar(
-        title: Text(
-          '帮助中心',
-          style: theme.textTheme.titleLarge,
-        ),
-        centerTitle: true,
-        surfaceTintColor: Colors.transparent,
-        backgroundColor: theme.colorScheme.surface,
-        elevation: 0,
-      ),
-      body: ListView(
+class _HelpPageState extends State<HelpPage> {
+  // Keep the reader's place when opening the phone moves a section to the
+  // other pane. The question text identifies one item on this screen.
+  final _open = <String>{};
+
+  static const _start = {
+    '怎样预约或取消班车？':
+        '在「预约」选择日期，长按时间查看线路，轻点时间预约。取消时请点按已约班次，核对时间和路线后确认。展开为左右两栏时，还可以按始发站筛选。',
+    '乘车码什么时候出现？': '发车前后 30 分钟内，在「乘车」查看已预约班次的乘车码。想提前预约其他时段，请前往「预约」。',
+    '错过发车时间怎么办？': '已发车的班次无法再预约。已预约时可查看乘车码，未预约时应用会尝试获取临时码。',
+    '为什么这些班次排在前面？': '「乘车」会优先显示你常坐的路线和时段。打开「设置」中的「预约历史」可更新本机记录，查看常用路线和乘车频率。',
+  };
+
+  static const _preferences = {
+    '如何开启自动预约？':
+        '在「设置」中打开「乘车设置」，开启「自动预约班车」并阅读使用须知。乘车页加载后，若首个班次可预约，应用会自动提交预约。取消后，本次登录期间不会自动重订同一班，仍可手动预约。',
+    '如何调节二维码亮度？':
+        '在「乘车设置」选择「自动」，按白天和夜间分别调节。离开乘车页会恢复系统亮度。选择「手动」后，可在乘车页点按亮度按钮切换。',
+    '如何切换乘车码样式？': '在「乘车设置」开启「仿官方页面」后，点按乘车码即可切换。默认关闭。',
+    '班次加载缓慢怎么办？': '请检查网络，尝试切换到校园网或暂时关闭代理。若仍无法加载，可退出后重新登录。',
+  };
+
+  static const _email = 'shuttle@variantconst.com';
+
+  bool? _copied;
+  Timer? _resetCopyLabel;
+
+  @override
+  void dispose() {
+    _resetCopyLabel?.cancel();
+    super.dispose();
+  }
+
+  Future<void> _copyAddress() async {
+    bool copied;
+    try {
+      await Clipboard.setData(const ClipboardData(text: _email));
+      copied = true;
+    } catch (_) {
+      copied = false;
+    }
+    if (!mounted) return;
+    _resetCopyLabel?.cancel();
+    setState(() => _copied = copied);
+    _resetCopyLabel = Timer(const Duration(seconds: 2), () {
+      if (mounted) setState(() => _copied = null);
+    });
+  }
+
+  Widget _group(String title, Map<String, String> items) => SettingsSection(
+        title: title,
         children: [
-          _buildSection(
-            context,
-            title: '快速入门',
-            icon: Icons.rocket_launch_outlined,
-            items: [
-              _HelpItem(
-                title: '乘车页面',
-                content: '乘车页面是应用的核心功能区域，展示当前时刻可乘坐的班车卡片，您可以从中选择最适合的班车进行预约。',
-                icon: Icons.home_outlined,
-              ),
-              _HelpItem(
-                title: '预约页面',
-                content: '点击班车按钮预约，再次点击取消预约，长按按钮查看对应班车详情。',
-                icon: Icons.directions_bus_outlined,
-              ),
-              _HelpItem(
-                title: '易验丁真',
-                content:
-                    '点击二维码可以切换到仿官方页面。主页面和仿官方页面的二维码都是有效的。该功能默认关闭，您可以在设置中开启此功能。',
-                icon: Icons.qr_code,
-              ),
-            ],
-          ),
-          _buildSection(
-            context,
-            title: '功能说明',
-            icon: Icons.lightbulb_outline,
-            items: [
-              _HelpItem(
-                title: '班车显示',
-                content:
-                    '乘车页面只会显示过去30分钟到未来30分钟内发车的班车。如果已错过发车时刻，将无法预约，只会显示乘车码或临时码。',
-                icon: Icons.access_time,
-              ),
-              _HelpItem(
-                title: '智能推荐',
-                content: '应用会学习您的乘车偏好，根据历史乘车记录智能推荐班车。需要您手动打开设置-预约历史，以缓存乘车记录。',
-                icon: Icons.auto_awesome,
-              ),
-              _HelpItem(
-                title: '自动预约',
-                content: '应用会自动为您预约最合适的班车，直接出码，无需操作。该功能默认关闭，您可以在设置中开启此功能。',
-                icon: Icons.auto_mode,
-              ),
-              _HelpItem(
-                title: '亮度调节',
-                content:
-                    '应用支持自动调节二维码页面的亮度。开启后，显示二维码时会自动提高屏幕亮度，便于扫码；离开二维码页面后会自动恢复原有亮度。',
-                icon: Icons.brightness_auto,
-              ),
-              _HelpItem(
-                title: '预约历史',
-                content:
-                    '您可以在设置中查看预约历史的可视化统计图表，了解自己的乘车习惯。图表展示了您在不同时段的乘车频率，以及常用的班车路线。',
-                icon: Icons.bar_chart,
-              ),
-            ],
-          ),
-          _buildSection(
-            context,
-            title: '常见问题',
-            icon: Icons.help_outline,
-            items: [
-              _HelpItem(
-                title: '加载缓慢',
-                content:
-                    '如果加载太慢，请尝试关闭代理或连接校园网。这种情况在校园网连接差的情况下非常常见。如果问题仍然存在，可以尝试退出登录重新进入。',
-                icon: Icons.speed,
-              ),
-              _HelpItem(
-                title: '用户反馈',
-                content:
-                    '如果您有任何建议或者遇到问题，欢迎发送邮件至开发者邮箱，或请求加入用户交流群。\n\n点击复制邮箱：shuttle@variantconst.com',
-                icon: Icons.feedback_outlined,
-                onContentTap: () {
-                  const email = 'shuttle@variantconst.com';
-                  Clipboard.setData(ClipboardData(text: email));
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    SnackBar(content: Text('邮箱已复制到剪贴板')),
-                  );
-                },
-              ),
-            ],
-          ),
+          for (final entry in items.entries)
+            _Question(
+              question: entry.key,
+              answer: entry.value,
+              open: _open.contains(entry.key),
+              onPressed: () => setState(() {
+                if (!_open.remove(entry.key)) _open.add(entry.key);
+              }),
+            ),
         ],
-      ),
-    );
-  }
+      );
 
-  Widget _buildSection(
-    BuildContext context, {
-    required String title,
-    required IconData icon,
-    required List<_HelpItem> items,
-  }) {
-    final theme = Theme.of(context);
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(16, 24, 16, 8),
-          child: Row(
-            children: [
-              Icon(icon, color: theme.colorScheme.primary, size: 20),
-              SizedBox(width: 8),
-              Text(
-                title,
-                style: theme.textTheme.titleSmall?.copyWith(
-                  color: theme.colorScheme.primary,
-                  fontWeight: FontWeight.bold,
-                ),
-              ),
-            ],
-          ),
-        ),
-        Card(
-          margin: EdgeInsets.symmetric(horizontal: 16, vertical: 4),
-          elevation: 0,
-          color: theme.colorScheme.surfaceContainerHighest
-              .withAlpha((0.3 * 255).toInt()),
-          child: Column(
-            children: [
-              for (var i = 0; i < items.length; i++) ...[
-                _buildHelpItem(context, items[i]),
-                if (i < items.length - 1) Divider(height: 1, indent: 56),
-              ],
-            ],
-          ),
-        ),
-      ],
-    );
-  }
-
-  Widget _buildHelpItem(BuildContext context, _HelpItem item) {
-    final theme = Theme.of(context);
-
-    return ClipRRect(
-      borderRadius: BorderRadius.circular(12),
-      child: Theme(
-        data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
-        child: Material(
-          color: Colors.transparent,
-          child: ExpansionTile(
-            leading: Icon(item.icon, color: theme.colorScheme.primary),
-            title: Text(
-              item.title,
-              style: theme.textTheme.titleMedium?.copyWith(
-                fontWeight: FontWeight.w500,
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    return SettingsLayout(
+      title: '帮助中心',
+      primary: _group('预约与乘车', _start),
+      secondary: Column(children: [
+        _group('设置与常见问题', _preferences),
+        const SizedBox(height: 22),
+        SettingsSection(
+          title: '用户反馈',
+          children: [
+            Semantics(
+              liveRegion: true,
+              child: SettingsRow(
+                label: switch (_copied) {
+                  true => '邮箱已复制',
+                  false => '复制失败，请重试',
+                  null => '复制开发者邮箱',
+                },
+                note: _email,
+                trailing: Icon(
+                    _copied == true
+                        ? CupertinoIcons.check_mark_circled_solid
+                        : CupertinoIcons.doc_on_doc,
+                    color: colors.primary,
+                    size: 21),
+                onTap: _copyAddress,
               ),
             ),
-            children: [
-              InkWell(
-                onTap: item.onContentTap,
-                child: Padding(
-                  padding: EdgeInsets.fromLTRB(56, 0, 16, 16),
-                  child: Text(
-                    item.content,
-                    style: theme.textTheme.bodyMedium?.copyWith(
-                      color: theme.colorScheme.onSurfaceVariant,
-                    ),
-                  ),
-                ),
-              ),
-            ],
+          ],
+        ),
+        const SizedBox(height: 10),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 4),
+          child: Align(
+            alignment: Alignment.centerLeft,
+            child: Text('欢迎来信反馈问题、提出建议或申请加入用户交流群。',
+                style: Theme.of(context)
+                    .textTheme
+                    .bodyMedium
+                    ?.copyWith(color: colors.onSurfaceVariant)),
           ),
         ),
-      ),
+      ]),
     );
   }
 }
 
-class _HelpItem {
-  final String title;
-  final String content;
-  final IconData icon;
-  final VoidCallback? onContentTap;
-
-  const _HelpItem({
-    required this.title,
-    required this.content,
-    required this.icon,
-    this.onContentTap,
+class _Question extends StatelessWidget {
+  const _Question({
+    required this.question,
+    required this.answer,
+    required this.open,
+    required this.onPressed,
   });
+
+  final String question;
+  final String answer;
+  final bool open;
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final duration = MediaQuery.disableAnimationsOf(context)
+        ? Duration.zero
+        : const Duration(milliseconds: 210);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Semantics(
+          expanded: open,
+          button: true,
+          child: InkWell(
+            onTap: onPressed,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(minHeight: 56),
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(18, 13, 16, 13),
+                child: Row(children: [
+                  Expanded(
+                    child: Text(question,
+                        style: theme.textTheme.bodyLarge?.copyWith(
+                          color: open ? colors.primary : colors.onSurface,
+                          fontWeight: open ? FontWeight.w600 : FontWeight.w500,
+                        )),
+                  ),
+                  const SizedBox(width: 12),
+                  AnimatedRotation(
+                    turns: open ? .5 : 0,
+                    curve: Curves.easeOutCubic,
+                    duration: duration,
+                    child: Icon(CupertinoIcons.chevron_down,
+                        color: open ? colors.primary : colors.onSurfaceVariant,
+                        size: 17),
+                  ),
+                ]),
+              ),
+            ),
+          ),
+        ),
+        AnimatedSize(
+          alignment: Alignment.topLeft,
+          duration: duration,
+          curve: Curves.easeOutCubic,
+          child: open
+              ? Padding(
+                  padding: const EdgeInsets.fromLTRB(18, 0, 18, 18),
+                  child: Text(answer,
+                      style: theme.textTheme.bodyMedium?.copyWith(
+                        color: colors.onSurfaceVariant,
+                        height: 1.6,
+                      )),
+                )
+              : const SizedBox.shrink(),
+        ),
+      ],
+    );
+  }
 }

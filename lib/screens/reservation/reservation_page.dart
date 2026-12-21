@@ -1,575 +1,444 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
-import 'package:marchkov_helper/screens/reservation/bus_route_card.dart';
+import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
-import 'package:shared_preferences/shared_preferences.dart';
-import 'dart:convert';
 import '../../providers/auth_provider.dart';
-import '../../services/reservation_service.dart';
 import '../../services/dau_service.dart';
 import '../../services/version_service.dart';
-import 'dart:async';
-import 'reservation_calendar.dart';
+import '../../widgets/calendar_layout.dart';
+import '../../widgets/confirm_cancellation.dart';
 import 'bus_list.dart';
-import 'package:flutter/services.dart';
+import 'bus_route_card.dart';
+import 'origin_picker.dart';
+import 'reservation_calendar.dart';
+import 'reservation_data.dart';
+import 'timetable.dart';
 
 class ReservationPage extends StatefulWidget {
+  const ReservationPage(
+      {super.key, this.source, this.clock, this.active = true});
+
+  final ScheduleSource? source;
+  final DateTime Function()? clock;
+  final bool active;
+
   @override
   State<ReservationPage> createState() => _ReservationPageState();
 }
 
-class _ReservationPageState extends State<ReservationPage> {
-  DateTime _focusedDay = DateTime.now();
-  DateTime? _selectedDay;
-  List<dynamic> _busList = [];
-  List<dynamic> _filteredBusList = [];
-  bool _isLoading = true;
-  Map<String, dynamic> _reservedBuses = {};
-  late DauService _dauService;
-  bool? _showTip;
-  Map<String, String> _buttonCooldowns = {};
-  bool _isBackgroundRefreshing = false;
-  bool _showRetryButton = false;
-  bool _isRetrying = false;
-  DateTime? _lastRetryTime;
-  String _loadingStep = '正在初始化...';
+class _ReservationPageState extends State<ReservationPage>
+    with WidgetsBindingObserver {
+  DateTime get _now => widget.clock?.call() ?? DateTime.now();
+  late final ScheduleSource _data;
+  late DateTime _today;
+  late DateTime _day;
+  String? _origin;
+  List<Departure>? _buses;
+  Reservations _bookings = {};
+  final _operations = <String, String>{};
+  final _cooldowns = <String, Timer>{};
+  Timer? _minute;
+  Timer? _slow;
+  bool _refreshing = false;
+  bool _slowNetwork = false;
+  bool _stale = false;
+  bool _live = false;
+  bool _refreshAfterChange = false;
+  // A follow-up list request may reach a replica before the just-confirmed
+  // booking. Retain those changes until the next authoritative refresh.
+  final Set<String> _confirmed = {};
+  int _revision = 0;
+  bool get _mutating => _operations.values.any((op) => op != 'done');
 
   @override
   void initState() {
     super.initState();
-    _selectedDay = _focusedDay;
-    _loadReservationData();
-    _startSlowLoadingTimer();
-
-    final versionService = VersionService();
-    _dauService = DauService(versionService);
-    _dauService.sendDailyActive();
-  }
-
-  void _startSlowLoadingTimer() {
-    Future.delayed(Duration(seconds: 2), () {
-      if (mounted && _isLoading) {
-        setState(() {
-          _showRetryButton = true;
-          _loadingStep = '加载缓慢，可能是校园网连接较弱';
-        });
-      }
-    });
-  }
-
-  Future<void> _loadReservationData() async {
-    if (mounted) {
-      setState(() {
-        _loadingStep = '正在检查缓存数据...';
-      });
-    }
-
-    final prefs = await SharedPreferences.getInstance();
-    final cachedDate = prefs.getString('cachedDate');
-    final todayString = DateTime.now().toIso8601String().split('T')[0];
-
-    if (cachedDate == todayString) {
-      if (mounted) {
-        setState(() {
-          _loadingStep = '正在加载缓存数据...';
-        });
-      }
-      final cachedBusDataString = prefs.getString('cachedBusData');
-      if (cachedBusDataString != null) {
-        final cachedBusData = jsonDecode(cachedBusDataString);
-
-        final cachedReservedBusesString =
-            prefs.getString('cachedReservedBuses');
-        if (cachedReservedBusesString != null) {
-          _reservedBuses =
-              Map<String, dynamic>.from(jsonDecode(cachedReservedBusesString));
-        }
-
-        if (!mounted) return;
-        setState(() {
-          _busList = cachedBusData;
-          _filterBusList();
-          _isLoading = false;
-          _isBackgroundRefreshing = true;
-        });
-      }
-    } else {
-      if (!mounted) return;
-      setState(() {
-        _isLoading = true;
-      });
-    }
-
-    // ignore: use_build_context_synchronously
-    final authProvider = Provider.of<AuthProvider>(context, listen: false);
-    final reservationService = ReservationService(authProvider);
-
-    try {
-      final today = DateTime.now();
-      final dateStrings = [
-        today.toIso8601String().split('T')[0],
-        today.add(Duration(days: 6)).toIso8601String().split('T')[0],
-      ];
-
-      final allBuses = await reservationService.getAllBuses(dateStrings);
-      final recentReservations =
-          await reservationService.fetchRecentReservations();
-
-      if (!mounted) return;
-      setState(() {
-        _busList = allBuses;
-        _updateReservedBusesWithRecentReservations(recentReservations);
-        _filterBusList();
-        _isLoading = false;
-        _isBackgroundRefreshing = false;
-        _loadingStep = '加载完成';
-      });
-
-      await _cacheBusData();
-      await _cacheReservedBuses();
-    } catch (e) {
-      if (!mounted) return;
-      setState(() {
-        _loadingStep = '加载失败: ${e.toString()}';
-        _isLoading = true;
-        _showRetryButton = true;
-        _isBackgroundRefreshing = false;
-      });
-    }
-  }
-
-  Future<void> _cacheBusData() async {
-    final prefs = await SharedPreferences.getInstance();
-    final busDataString = jsonEncode(_busList);
-    final todayString = DateTime.now().toIso8601String().split('T')[0];
-    await prefs.setString('cachedBusData', busDataString);
-    await prefs.setString('cachedDate', todayString);
-  }
-
-  Future<void> _cacheReservedBuses() async {
-    final prefs = await SharedPreferences.getInstance();
-    final reservedBusesString = jsonEncode(_reservedBuses);
-    await prefs.setString('cachedReservedBuses', reservedBusesString);
-  }
-
-  void _filterBusList() {
-    setState(() {
-      _filteredBusList = _busList.where((bus) {
-        final busDate = DateTime.parse(bus['abscissa'].split(' ')[0]);
-        final busDateTime =
-            DateTime.parse("${bus['abscissa']} ${bus['yaxis']}");
-        return busDate.year == _selectedDay?.year &&
-            busDate.month == _selectedDay?.month &&
-            busDate.day == _selectedDay?.day &&
-            busDateTime.isAfter(DateTime.now());
-      }).toList();
-    });
-  }
-
-  void _updateReservedBusesWithRecentReservations(List<dynamic> reservations) {
-    final now = DateTime.now();
-    _reservedBuses.clear();
-    for (var reservation in reservations) {
-      if (reservation['status'] == 7) {
-        String resourceId = reservation['resource_id'].toString();
-        String appointmentTime = reservation['appointment_tim'].trim();
-        DateTime reservationDateTime = DateTime.parse(appointmentTime);
-
-        if (reservationDateTime.isAfter(now) ||
-            (reservationDateTime.day == now.day &&
-                reservationDateTime.isAfter(now))) {
-          String key = '$resourceId$appointmentTime';
-          _reservedBuses[key] = {
-            'id': reservation['id'],
-            'hall_appointment_data_id': reservation['periodList'][0]['id'],
-          };
-        }
-      }
-    }
-  }
-
-  Future<void> _onBusCardTap(Map<String, dynamic> busData) async {
-    String resourceId = busData['bus_id'].toString();
-    String date = busData['abscissa'];
-    String period = busData['time_id'].toString();
-    String time = busData['yaxis'];
-    String appointmentTime = '$date $time';
-    String key = '$resourceId$appointmentTime';
-
-    // 设置按钮却，并指定操作类型
-    setState(() {
-      _buttonCooldowns[key] =
-          _reservedBuses.containsKey(key) ? 'cancelling' : 'reserving';
-    });
-
-    final authProvider = Provider.of<AuthProvider>(context, listen: false);
-    final reservationService = ReservationService(authProvider);
-
-    try {
-      if (_reservedBuses.containsKey(key)) {
-        String appointmentId = _reservedBuses[key]['id'].toString();
-        String hallAppointmentDataId =
-            _reservedBuses[key]['hall_appointment_data_id'].toString();
-        await reservationService.cancelReservation(
-            appointmentId, hallAppointmentDataId);
-
-        if (!mounted) return;
-        setState(() {
-          _reservedBuses.remove(key);
-          _filterBusList();
-        });
-
-        await _cacheReservedBuses();
-        HapticFeedback.lightImpact();
-      } else {
-        final reservationResult =
-            await reservationService.makeReservation(resourceId, date, period);
-        if (!mounted) return;
-        setState(() {
-          _reservedBuses[key] = {
-            'id': reservationResult['id'],
-            'hall_appointment_data_id':
-                reservationResult['hall_appointment_data_id'],
-          };
-          _filterBusList();
-        });
-        await _cacheReservedBuses();
-        await _refreshReservationStatus();
-        HapticFeedback.mediumImpact();
-      }
-    } catch (e) {
-      _showErrorDialog('操作失败', e.toString());
-    } finally {
-      // 3秒后解除冷却
-      Future.delayed(Duration(seconds: 2), () {
-        if (mounted) {
-          setState(() {
-            _buttonCooldowns.remove(key);
-          });
-        }
-      });
-    }
-  }
-
-  // 新增方法：刷新预约状态
-  Future<void> _refreshReservationStatus() async {
-    final authProvider = Provider.of<AuthProvider>(context, listen: false);
-    final reservationService = ReservationService(authProvider);
-
-    try {
-      final recentReservations =
-          await reservationService.fetchRecentReservations();
-      if (!mounted) return;
-      setState(() {
-        _updateReservedBusesWithRecentReservations(recentReservations);
-        _filterBusList();
-      });
-      await _cacheReservedBuses();
-    } catch (e) {
-      print('刷新预约状态失败: $e');
-    }
-  }
-
-  void _showErrorDialog(String title, String message) {
-    showDialog(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: Text(title),
-        content: Text(message),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(),
-            child: Text('确定'),
-          ),
-        ],
-      ),
-    );
-  }
-
-  void _showBusDetails(Map<String, dynamic> busData) {
-    showDialog(
-      context: context,
-      builder: (context) => Dialog(
-        backgroundColor: Colors.transparent,
-        elevation: 0,
-        insetPadding: EdgeInsets.zero,
-        child: BusRouteDetails(busData: busData),
-      ),
-    );
-  }
-
-  Future<void> _refreshBusData() async {
-    final authProvider = Provider.of<AuthProvider>(context, listen: false);
-    final reservationService = ReservationService(authProvider);
-
-    // 设置加载状态
-    setState(() {
-      _isBackgroundRefreshing = true;
-    });
-
-    // 创建一个计时器，8秒后检查是否仍在加载
-    Timer? timeoutTimer;
-    timeoutTimer = Timer(Duration(seconds: 8), () {
-      if (mounted && _isBackgroundRefreshing) {
-        setState(() {
-          _isBackgroundRefreshing = false;
-          _showRetryButton = true;
-          _loadingStep = '加载缓慢，可能是校园网连接较弱';
-        });
-
-        // 显示一个 SnackBar 提示用户
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('加载缓慢，可能是校园网连接较弱'),
-            action: SnackBarAction(
-              label: '重试',
-              onPressed: _retryWithLogin,
-            ),
-            behavior: SnackBarBehavior.floating,
-            duration: Duration(seconds: 4),
-          ),
-        );
-      }
-    });
-
-    try {
-      final today = DateTime.now();
-      final dateStrings = [
-        today.toIso8601String().split('T')[0],
-        today.add(Duration(days: 6)).toIso8601String().split('T')[0],
-      ];
-
-      final allBuses = await reservationService.getAllBuses(dateStrings);
-      final recentReservations =
-          await reservationService.fetchRecentReservations();
-
-      // 取消计时器
-      timeoutTimer.cancel();
-
-      if (!mounted) return;
-      setState(() {
-        _busList = allBuses;
-        _updateReservedBusesWithRecentReservations(recentReservations);
-        _filterBusList();
-        _isBackgroundRefreshing = false;
-        _showRetryButton = false;
-      });
-
-      await _cacheBusData();
-      await _cacheReservedBuses();
-    } catch (e) {
-      // 取消计时器
-      timeoutTimer.cancel();
-
-      if (!mounted) return;
-      setState(() {
-        _isBackgroundRefreshing = false;
-        _showRetryButton = true;
-      });
-
-      // 显示错误提示
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('加载失败: ${e.toString()}'),
-          action: SnackBarAction(
-            label: '重试',
-            onPressed: _retryWithLogin,
-          ),
-          behavior: SnackBarBehavior.floating,
-        ),
-      );
-    }
-  }
-
-  Future<void> _retryWithLogin() async {
-    final now = DateTime.now();
-    if (_lastRetryTime != null &&
-        now.difference(_lastRetryTime!) < Duration(seconds: 3)) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('请稍后再试'),
-          behavior: SnackBarBehavior.floating,
-          duration: Duration(seconds: 2),
-        ),
-      );
-      return;
-    }
-    _lastRetryTime = now;
-
-    if (_isRetrying) return;
-
-    setState(() {
-      _isRetrying = true;
-      _loadingStep = '正在刷新登录状态...';
-    });
-
-    try {
-      if (!mounted) return;
-      final authProvider = Provider.of<AuthProvider>(context, listen: false);
-      final success = await authProvider.silentlyRefreshCookie();
-
-      if (!success) {
-        throw Exception('刷新登录状态失败，请重新登录');
-      }
-
-      setState(() {
-        _isLoading = true;
-        _showRetryButton = false;
-        _loadingStep = '正在重新加载数据...';
-      });
-
-      await _loadReservationData();
-    } catch (e) {
-      if (mounted) {
-        setState(() {
-          _loadingStep = '重试失败: ${e.toString()}';
-        });
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('重试失败: ${e.toString()}'),
-            behavior: SnackBarBehavior.floating,
-          ),
-        );
-      }
-    } finally {
-      if (mounted) {
-        setState(() {
-          _isRetrying = false;
-        });
-      }
+    WidgetsBinding.instance.addObserver(this);
+    _data = widget.source ?? CampusSchedule(context.read<AuthProvider>());
+    _day = _today = DateUtils.dateOnly(_now);
+    _tick();
+    _refresh(initial: true);
+    if (widget.source == null) {
+      unawaited(DauService(VersionService()).sendDailyActive());
     }
   }
 
   @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+  void didUpdateWidget(ReservationPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.active == oldWidget.active) return;
+    if (widget.active) {
+      _resume();
+    } else {
+      _minute?.cancel();
+    }
+  }
 
-    return Scaffold(
-      backgroundColor: theme.colorScheme.surface,
-      body: Column(
-        children: [
-          SafeArea(
-            child: Padding(
-              padding: EdgeInsets.fromLTRB(16.0, 8.0, 16.0, 0),
-              child: Card(
-                elevation: 0,
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(16.0),
-                  side: BorderSide(
-                    color: theme.colorScheme.outline
-                        .withAlpha((0.2 * 255).toInt()),
-                  ),
-                ),
-                color: theme.colorScheme.surface,
-                child: Padding(
-                  padding: EdgeInsets.all(16.0),
-                  child: ReservationCalendar(
-                    focusedDay: _focusedDay,
-                    selectedDay: _selectedDay,
-                    onDaySelected: (selectedDay, focusedDay) {
-                      final now = DateTime.now();
-                      final lastSelectableDay = now.add(Duration(days: 5));
-                      if (selectedDay
-                              .isAfter(now.subtract(Duration(days: 1))) &&
-                          selectedDay.isBefore(
-                              lastSelectableDay.add(Duration(days: 1)))) {
-                        setState(() {
-                          _selectedDay = selectedDay;
-                          _focusedDay = focusedDay;
-                          _filterBusList();
-                        });
-                      }
-                    },
-                  ),
-                ),
-              ),
-            ),
-          ),
-          if (_showTip != null && _showTip!)
-            Padding(
-              padding: EdgeInsets.symmetric(horizontal: 16.0, vertical: 8.0),
-              child: Container(
-                padding: EdgeInsets.symmetric(horizontal: 16.0, vertical: 12.0),
-                decoration: BoxDecoration(
-                  color: theme.colorScheme.primaryContainer,
-                  borderRadius: BorderRadius.circular(12),
-                ),
-                child: Row(
-                  children: [
-                    Icon(
-                      Icons.info_outline,
-                      color: theme.colorScheme.onPrimaryContainer,
-                    ),
-                    SizedBox(width: 12),
-                    Expanded(
-                      child: Text(
-                        '长按班车可查看详细信息',
-                        style: theme.textTheme.bodyMedium?.copyWith(
-                          color: theme.colorScheme.onPrimaryContainer,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          SizedBox(height: 8),
-          Expanded(
-            child: RefreshIndicator(
-              onRefresh: _refreshBusData,
-              color: theme.colorScheme.primary,
-              child: _isLoading
-                  ? Center(
-                      child: Column(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: [
-                          if (_isRetrying)
-                            SizedBox(
-                              width: 24,
-                              height: 24,
-                              child: CircularProgressIndicator(strokeWidth: 2),
-                            )
-                          else
-                            CircularProgressIndicator(),
-                          SizedBox(height: 16),
-                          Text(
-                            _loadingStep,
-                            style: TextStyle(
-                              fontSize: 14,
-                              color: Colors.grey[600],
-                            ),
-                            textAlign: TextAlign.center,
-                          ),
-                          if (_showRetryButton && !_isRetrying) ...[
-                            SizedBox(height: 16),
-                            ElevatedButton(
-                              onPressed: _retryWithLogin,
-                              style: ElevatedButton.styleFrom(
-                                minimumSize: Size(120, 36),
-                              ),
-                              child: Text('重试'),
-                            ),
-                          ],
-                        ],
-                      ),
-                    )
-                  : BusList(
-                      filteredBusList: _filteredBusList,
-                      onBusCardTap: _onBusCardTap,
-                      showBusDetails: _showBusDetails,
-                      reservedBuses: _reservedBuses,
-                      buttonCooldowns: _buttonCooldowns,
-                      isRefreshing: _isBackgroundRefreshing,
-                    ),
-            ),
-          ),
-        ],
-      ),
-    );
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && widget.active) {
+      _resume();
+    } else if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.hidden) {
+      _minute?.cancel();
+    }
+  }
+
+  void _resume() {
+    _tick();
+    _refresh();
+  }
+
+  void _tick() {
+    _minute?.cancel();
+    final now = _now;
+    final date = DateUtils.dateOnly(now);
+    if (_today != date) {
+      _today = date;
+      _origin = null;
+      if (_day.isBefore(date) || _day.difference(date).inDays > 6) _day = date;
+      _live = false;
+      _revision++;
+    }
+    _minute = Timer(
+        const Duration(minutes: 1) -
+            Duration(seconds: now.second, milliseconds: now.millisecond), () {
+      if (!mounted || !widget.active) return;
+      final previous = _today;
+      setState(_tick);
+      if (previous != _today) _refresh();
+    });
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _minute?.cancel();
+    _slow?.cancel();
+    for (final timer in _cooldowns.values) {
+      timer.cancel();
+    }
     super.dispose();
+  }
+
+  Future<void> _refresh({bool initial = false, bool retry = false}) async {
+    if (_mutating) {
+      _refreshAfterChange = true;
+      return;
+    }
+    if (_refreshing) return;
+    final revision = ++_revision;
+    setState(() {
+      _live = false;
+      _refreshing = true;
+      _slowNetwork = false;
+      _stale = false;
+    });
+    _slow?.cancel();
+    _slow = Timer(const Duration(seconds: 5), () {
+      if (mounted && _refreshing && revision == _revision) {
+        setState(() => _slowNetwork = true);
+      }
+    });
+    try {
+      if (initial) {
+        try {
+          final cache = await _data.cached(_now);
+          if (!mounted) return;
+          if (cache != null && revision == _revision) {
+            setState(() {
+              _buses = cache.buses;
+              _bookings = cache.bookings;
+            });
+          }
+        } catch (_) {
+          // Discard a corrupt cache and always try the live schedule.
+        }
+      }
+      if (retry) {
+        final ok =
+            await _data.refreshLogin().timeout(const Duration(seconds: 12));
+        if (!ok) throw StateError('请重新登录');
+      }
+      if (!mounted || revision != _revision) return;
+      final data = await _data.load(_now).timeout(const Duration(seconds: 20));
+      if (!mounted || revision != _revision) return;
+      setState(() {
+        _buses = data.buses;
+        _bookings = {...data.bookings};
+        _confirmed.clear();
+        _live = true;
+      });
+      _persist(includeSchedule: true);
+    } catch (_) {
+      if (mounted && revision == _revision) {
+        setState(() {
+          _stale = true;
+          _live = false;
+        });
+      }
+    } finally {
+      _slow?.cancel();
+      if (mounted) {
+        setState(() {
+          _refreshing = false;
+          _slowNetwork = false;
+        });
+        if (!_live && revision != _revision) _refresh();
+      }
+    }
+  }
+
+  void _persist({bool includeSchedule = false}) {
+    unawaited(_data.cache({..._bookings},
+        date: includeSchedule ? dayKey(_today) : null,
+        timetable: includeSchedule ? _buses : null).catchError((Object _) {}));
+  }
+
+  Future<void> _change(Departure bus) async {
+    final key = tripKey(bus);
+    if (!widget.active || _operations.containsKey(key)) return;
+    if (!_live) {
+      _message(_refreshing ? '正在核对预约，请稍候' : '请先刷新时刻表');
+      return;
+    }
+    if (bus['unresolvedPeriod'] == true) {
+      _message('同一时刻有多个时段，请到北大办事大厅核对预约。');
+      return;
+    }
+    final booking = _bookings[key];
+    if (booking != null) {
+      if (!await confirmCancellation(context,
+              date: bus['abscissa'],
+              time: bus['yaxis'],
+              route: routeStops(bus).map(shortStop).join(' → ')) ||
+          !mounted ||
+          !identical(booking, _bookings[key])) {
+        return;
+      }
+    }
+    if (!mounted || !widget.active || !_live || _operations.containsKey(key)) {
+      return;
+    }
+    if (booking == null && bus['time_id'] == null) {
+      _message('这趟班车暂时不可预约');
+      return;
+    }
+    if (departureAt(bus)?.isAfter(_now) != true) {
+      _message('这趟班车已过发车时间');
+      _refresh();
+      return;
+    }
+    // A read started before this tap must never roll a mutation back.
+    _revision++;
+    setState(
+        () => _operations[key] = booking == null ? 'reserving' : 'cancelling');
+    var success = false;
+    try {
+      if (booking == null) {
+        final result =
+            await _data.reserve(bus).timeout(const Duration(seconds: 20));
+        if (!mounted) return;
+        _bookings[key] = {...result, 'time_id': bus['time_id']};
+        HapticFeedback.mediumImpact();
+      } else {
+        await _data.cancel({
+          ...booking as Map<String, dynamic>,
+          for (final key in ['bus_id', 'abscissa', 'time_id', 'yaxis'])
+            key: bus[key],
+        }).timeout(const Duration(seconds: 20));
+        if (!mounted) return;
+        _bookings.remove(key);
+        HapticFeedback.lightImpact();
+      }
+      _confirmed.add(key);
+      success = true;
+      _persist();
+    } catch (error) {
+      if (!mounted) return;
+      _live = false;
+      _refreshAfterChange = true;
+      _message(error is TimeoutException
+          ? '结果尚未确认，正在刷新预约'
+          : '操作未完成，${error.toString().replaceFirst(RegExp(r"^(Exception|Bad state): "), "")}');
+    } finally {
+      if (mounted) {
+        setState(() {
+          if (success) {
+            // Show the completed state immediately. Debounce only the tap.
+            _operations[key] = 'done';
+            _cooldowns[key] = Timer(const Duration(seconds: 2), () {
+              _cooldowns.remove(key);
+              if (mounted) setState(() => _operations.remove(key));
+            });
+          } else {
+            _operations.remove(key);
+          }
+        });
+        if (!_mutating) {
+          if (_refreshAfterChange) {
+            _refreshAfterChange = false;
+            _refresh();
+          } else if (success) {
+            _reconcile();
+          }
+        }
+      }
+    }
+  }
+
+  Future<void> _reconcile() async {
+    final revision = ++_revision;
+    try {
+      final latest =
+          await _data.reservations(_now).timeout(const Duration(seconds: 12));
+      if (!mounted || revision != _revision) return;
+      final reconciled = {...latest};
+      for (final key in _confirmed.toList()) {
+        if (_bookings.containsKey(key) == latest.containsKey(key)) {
+          final previous = _bookings[key];
+          final current = latest[key];
+          if (previous is Map &&
+              current is Map &&
+              previous['id'] != null &&
+              current['id'].toString() == previous['id'].toString() &&
+              previous['time_id'] != null &&
+              current['time_id'] == null) {
+            reconciled[key] = <String, dynamic>{
+              ...current,
+              'time_id': previous['time_id']
+            };
+          }
+          _confirmed.remove(key);
+        } else if (_bookings.containsKey(key)) {
+          reconciled[key] = _bookings[key];
+        } else {
+          reconciled.remove(key);
+        }
+      }
+      setState(() => _bookings = reconciled);
+      _persist();
+    } catch (_) {
+      // The mutation itself succeeded. Keep its confirmed result.
+      if (mounted && revision == _revision) setState(() => _stale = true);
+    }
+  }
+
+  void _message(String text) {
+    if (!mounted || !widget.active) return;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(text)));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final now = _now;
+    final rows = withBookedDepartures(_buses ?? const <Departure>[], _bookings)
+        .where((b) => departureAt(b)?.isAfter(now) == true);
+    final day = dayKey(_day);
+    final visible = rows.where((b) => b['abscissa'] == day).toList();
+    final origins = originCounts(visible);
+    final origin =
+        origins.length > 1 && origins.containsKey(_origin) ? _origin : null;
+    final matching = origin == null
+        ? visible
+        : visible
+            .where((bus) => routeStops(bus).firstOrNull == origin)
+            .toList();
+    final dates = {
+      for (final bus in rows)
+        if (_bookings.containsKey(tripKey(bus))) bus['abscissa'].toString()
+    };
+    final theme = Theme.of(context);
+    final retry = TextButton.icon(
+        onPressed: () => _refresh(retry: true),
+        icon: const Icon(Icons.refresh_rounded, size: 18),
+        label: const Text('重试'));
+    return Scaffold(
+        body: CalendarLayout(
+      controls: ReservationHeader(
+        focusedDay: _day,
+        selectedDay: _day,
+        today: _today,
+        reservedDates: dates,
+        onDaySelected: (date, _) => setState(() {
+          _day = date;
+          _origin = null;
+        }),
+      ),
+      expandedDetails: _buses == null
+          ? null
+          : Column(children: [
+              ReservedTrips(
+                  buses: visible,
+                  reserved: _bookings,
+                  onDetails: (bus) => showTripDetails(context, bus)),
+              if (origins.length > 1 && MediaQuery.sizeOf(context).width >= 760)
+                OriginPicker(
+                    origins: origins,
+                    origin: origin,
+                    onChange: (choice) => setState(() => _origin = choice)),
+            ]),
+      schedule: Builder(builder: (pane) {
+        return RefreshIndicator(
+          onRefresh: _refresh,
+          child: _buses == null
+              ? ListView(
+                  padding:
+                      const EdgeInsets.symmetric(vertical: 56, horizontal: 18),
+                  physics: const AlwaysScrollableScrollPhysics(),
+                  children: [
+                      Center(
+                          child: _stale
+                              ? Icon(Icons.cloud_off_rounded,
+                                  size: 32, color: theme.colorScheme.primary)
+                              : const SizedBox.square(
+                                  dimension: 25,
+                                  child: CircularProgressIndicator(
+                                      strokeWidth: 2.4))),
+                      const SizedBox(height: 14),
+                      Text(
+                          _stale
+                              ? '未能更新班次'
+                              : _slowNetwork
+                                  ? '网络较慢，仍在加载班次'
+                                  : '正在获取班次',
+                          textAlign: TextAlign.center,
+                          style: theme.textTheme.titleSmall),
+                      if (_stale) Center(child: retry),
+                    ])
+              : BusList(
+                  key: ValueKey((day, origin)),
+                  filteredBusList: matching,
+                  onBusCardTap: _change,
+                  showBusDetails: (bus) => showTripDetails(pane, bus),
+                  reservedBuses: _bookings,
+                  buttonCooldowns: _operations,
+                  isRefreshing: _refreshing,
+                  separatePane: MediaQuery.sizeOf(context).width >= 760,
+                  notice: !_stale
+                      ? origin == null
+                          ? null
+                          : Align(
+                              alignment: Alignment.centerLeft,
+                              child: InputChip(
+                                  label: Text('$origin始发'),
+                                  deleteButtonTooltipMessage: '清除筛选',
+                                  onDeleted: () =>
+                                      setState(() => _origin = null)))
+                      : Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 6),
+                          child: Row(children: [
+                            Expanded(
+                                child: Text('未能同步，显示上次的班次',
+                                    style: theme.textTheme.bodySmall)),
+                            retry,
+                          ])),
+                ),
+        );
+      }),
+    ));
   }
 }

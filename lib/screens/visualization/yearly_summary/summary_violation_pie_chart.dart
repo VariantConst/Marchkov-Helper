@@ -1,116 +1,108 @@
-import 'package:flutter/material.dart';
 import 'package:fl_chart/fl_chart.dart';
+import 'package:flutter/material.dart';
+import '../history_data.dart';
+import '../history_layout.dart';
 
-class SummaryViolationPieChart extends StatelessWidget {
-  final int totalRides;
-  final int violationCount;
-
+class SummaryViolationPieChart extends StatefulWidget {
   const SummaryViolationPieChart({
+    super.key,
     required this.totalRides,
     required this.violationCount,
+    this.compact = false,
   });
+  final int totalRides;
+  final int violationCount;
+  final bool compact;
 
+  @override
+  State<SummaryViolationPieChart> createState() =>
+      _SummaryViolationPieChartState();
+}
+
+class _SummaryViolationPieChartState extends State<SummaryViolationPieChart> {
+  late int _selected = widget.compact ? 0 : 1;
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final checkedInCount = totalRides - violationCount;
-    final violationRate =
-        (violationCount / totalRides * 100).toStringAsFixed(1);
-    final checkedInRate =
-        ((checkedInCount) / totalRides * 100).toStringAsFixed(1);
+    final colors = [theme.colorScheme.secondary, theme.colorScheme.error];
+    const labels = ['已签到', '已违约'];
+    final counts = [
+      widget.totalRides - widget.violationCount,
+      widget.violationCount
+    ];
+    final selected = _selected;
+    final rate = percentage(counts[selected], widget.totalRides);
+    final tabletop = HistoryFold.upperPane(context) != null;
+    final radius = widget.compact
+        ? 57.0
+        : tabletop
+            ? 75.0
+            : 92.0;
+    void choose(int index) {
+      if (index == 0 || index == 1) {
+        setState(() => _selected = index);
+      }
+    }
 
-    return SizedBox(
-      height: 150,
-      child: Row(
-        children: [
-          Expanded(
-            child: PieChart(
-              PieChartData(
-                sectionsSpace: 0,
-                centerSpaceRadius: 30,
-                sections: [
+    final ring = SizedBox.square(
+        dimension: radius * 2,
+        child: Stack(alignment: Alignment.center, children: [
+          if (widget.totalRides > 0)
+            Positioned.fill(
+                child: PieChart(PieChartData(
+              startDegreeOffset: -90,
+              centerSpaceRadius: radius * .7,
+              sectionsSpace: 1.8,
+              pieTouchData: PieTouchData(
+                enabled: true,
+                touchCallback: (event, response) {
+                  if (event is FlTapUpEvent) {
+                    choose(response?.touchedSection?.touchedSectionIndex ?? -1);
+                  }
+                },
+              ),
+              sections: [
+                for (int i = 0; i < 2; i++)
                   PieChartSectionData(
-                    color: theme.colorScheme.primary,
-                    value: checkedInCount.toDouble(),
-                    title: '',
-                    radius: 25,
-                  ),
-                  PieChartSectionData(
-                    color: theme.colorScheme.secondary,
-                    value: violationCount.toDouble(),
-                    title: '',
-                    radius: 25,
-                  ),
-                ],
-              ),
-            ),
-          ),
-          SizedBox(width: 16),
-          Column(
-            mainAxisAlignment: MainAxisAlignment.center,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              _buildLegendItem(
-                context,
-                color: theme.colorScheme.primary,
-                label: '准时签到',
-                rate: '$checkedInRate%',
-              ),
-              SizedBox(height: 8),
-              _buildLegendItem(
-                context,
-                color: theme.colorScheme.secondary,
-                label: '未能签到',
-                rate: '$violationRate%',
-              ),
-            ],
-          ),
-          SizedBox(width: 16),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildLegendItem(
-    BuildContext context, {
-    required Color color,
-    required String label,
-    required String rate,
-  }) {
-    final theme = Theme.of(context);
-    return Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Container(
-          width: 12,
-          height: 12,
-          decoration: BoxDecoration(
-            color: color,
-            shape: BoxShape.circle,
-          ),
-        ),
-        SizedBox(width: 8),
-        Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              label,
-              style: TextStyle(
-                fontSize: 12,
-                color: theme.colorScheme.onSurfaceVariant,
-              ),
-            ),
-            Text(
-              rate,
-              style: TextStyle(
-                fontSize: 14,
-                fontWeight: FontWeight.bold,
-                color: color,
-              ),
-            ),
-          ],
-        ),
+                      color: colors[i],
+                      value: counts[i].toDouble(),
+                      showTitle: false,
+                      radius: radius *
+                          (widget.compact || i == selected ? .28 : .22))
+              ],
+            ))),
+          IgnorePointer(
+              child: SizedBox(
+                  width: radius * 1.18,
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Column(mainAxisSize: MainAxisSize.min, children: [
+                      Text(rate,
+                          style: numberStyle(context,
+                              size: widget.compact ? 21 : 33)),
+                      const SizedBox(height: 3),
+                      Text(selected == 1 ? '违约率' : '签到率',
+                          style: captionStyle(context)),
+                    ]),
+                  ))),
+        ]));
+    final details = Column(children: [
+      for (int i = 0; i < 2; i++) ...[
+        if (i == 1) const Divider(height: 1),
+        ReportRow(labels[i], '${counts[i]} 次',
+            color: colors[i], selected: selected == i, onTap: () => choose(i)),
       ],
-    );
+    ]);
+    return LayoutBuilder(builder: (context, bounds) {
+      if ((widget.compact && bounds.maxWidth >= 270) ||
+          (!widget.compact && bounds.maxWidth >= 438)) {
+        return Row(children: [
+          ring,
+          const SizedBox(width: 18),
+          Expanded(child: details)
+        ]);
+      }
+      return Column(children: [ring, const SizedBox(height: 15), details]);
+    });
   }
 }

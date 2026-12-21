@@ -1,9 +1,12 @@
+import 'widgets/shuttle_theme.dart';
+import 'widgets/display_division.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:provider/provider.dart';
 import 'providers/auth_provider.dart';
 import 'providers/reservation_provider.dart';
-import 'providers/theme_provider.dart'; // 新增
-import 'providers/ride_history_provider.dart'; // 新增
+import 'providers/theme_provider.dart';
+import 'providers/ride_history_provider.dart';
 import 'providers/brightness_provider.dart';
 import 'providers/visualization_settings_provider.dart';
 import 'screens/login/login_page.dart';
@@ -51,49 +54,28 @@ class MyApp extends StatelessWidget {
   Widget build(BuildContext context) {
     return Consumer<ThemeProvider>(
       builder: (context, themeProvider, child) {
-        final isDarkMode = themeProvider.themeMode == ThemeMode.dark;
-
-        // 创建主题
-        final lightTheme = ThemeData(
-          colorScheme: ColorScheme.fromSeed(
-            seedColor: themeProvider.selectedColor,
-            brightness: Brightness.light,
-          ),
-          brightness: Brightness.light,
-          useMaterial3: true,
-        );
-
-        final darkTheme = ThemeData(
-          colorScheme: ColorScheme.fromSeed(
-            seedColor: themeProvider.selectedColor,
-            brightness: Brightness.dark,
-          ),
-          brightness: Brightness.dark,
-          useMaterial3: true,
-        );
-
-        // 获取当前主题
-        final currentTheme = isDarkMode ? darkTheme : lightTheme;
-
-        // 使用当前主题的 scaffoldBackgroundColor 来设置系统导航栏颜色
-        SystemChrome.setSystemUIOverlayStyle(SystemUiOverlayStyle(
-          systemNavigationBarColor: currentTheme.scaffoldBackgroundColor,
-          systemNavigationBarIconBrightness:
-              isDarkMode ? Brightness.light : Brightness.dark,
-          statusBarColor: Colors.transparent,
-          statusBarIconBrightness:
-              isDarkMode ? Brightness.light : Brightness.dark,
-        ));
-
+        final lightTheme =
+            shuttleTheme(themeProvider.selectedColor, Brightness.light);
+        final darkTheme =
+            shuttleTheme(themeProvider.selectedColor, Brightness.dark);
         return MaterialApp(
+          locale: const Locale('zh', 'CN'),
+          supportedLocales: const [Locale('zh', 'CN')],
+          localizationsDelegates: GlobalMaterialLocalizations.delegates,
           title: 'Marchkov Helper',
           debugShowCheckedModeBanner: false,
           theme: lightTheme,
           darkTheme: darkTheme,
           themeMode: themeProvider.themeMode,
-          home: AuthWrapper(),
+          home: const AuthWrapper(),
           builder: (context, child) {
-            return LifecycleWrapper(child: child!);
+            // Read the resolved app theme here, including manual mode changes
+            // that disagree with the device's own appearance.
+            final theme = Theme.of(context);
+            return AnnotatedRegion<SystemUiOverlayStyle>(
+              value: shuttleOverlay(theme),
+              child: DisplayDivision(child: LifecycleWrapper(child: child!)),
+            );
           },
         );
       },
@@ -148,12 +130,21 @@ class LifecycleWrapperState extends State<LifecycleWrapper>
   Widget build(BuildContext context) => widget.child;
 }
 
-class AuthWrapper extends StatelessWidget {
+class AuthWrapper extends StatefulWidget {
+  const AuthWrapper({super.key});
+
+  @override
+  State<AuthWrapper> createState() => _AuthWrapperState();
+}
+
+class _AuthWrapperState extends State<AuthWrapper> {
+  // Window changes must not start another sign-in check or replace the tabs.
+  late final _login = context.read<AuthProvider>().checkLoginState();
+
   @override
   Widget build(BuildContext context) {
-    final authProvider = Provider.of<AuthProvider>(context, listen: false);
     return FutureBuilder<bool>(
-      future: authProvider.checkLoginState(),
+      future: _login,
       builder: (context, snapshot) {
         if (snapshot.connectionState == ConnectionState.waiting) {
           return Scaffold(body: Center(child: CircularProgressIndicator()));
