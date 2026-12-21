@@ -1,34 +1,73 @@
-# Marchkov Helper
+<p align="center">
+  <img src="assets/helper.svg" width="80" height="80" alt="Marchkov Helper 班车图标">
+</p>
 
-你的私有班车预约服务，出示乘车码从未如此优雅。请从 [GitHub Releases](https://github.com/VariantConst/Marchkov-Helper/releases/latest) 下载 Android 正式版，或从 [App Store](https://apps.apple.com/cn/app/id6560109356) 下载 iOS 版。
+<h1 align="center">Marchkov Helper</h1>
 
-> Web, Android 和 iOS 的独立版本已停止维护，从 v2.0.0 开始采用 Flutter 统一跨平台体验。你依然可以通过 legacy 分支查看旧版代码。
+<p align="center">
+  北京大学新燕园校区的非官方班车助手<br>
+  查班次、预约座位、出示乘车码，回看这一年的出行记录。
+</p>
 
-开发与排障请参阅 [IAAA 与 WProc 认证流程](docs/authentication.md)，发布前请
-阅读 [Android 发布与签名要求](docs/releasing.md)。本地数据的含义与安全边界
-见 [SharedPreferences 与本地存储](docs/local-storage.md)。
+<p align="center">
+  <a href="https://shuttle.variantconst.com/download/android"><strong>下载 Android APK</strong></a> ·
+  <a href="https://apps.apple.com/cn/app/id6560109356"><strong>在 App Store 下载</strong></a> ·
+  <a href="https://github.com/VariantConst/Marchkov-Helper/releases/latest">GitHub 正式版</a> ·
+  <a href="https://shuttle.variantconst.com/">官网</a>
+</p>
 
-## 画廊
+<p align="center">
+  <img src="ci/ios/media/3.3.0/iphone/01-schedule.png" width="31%" alt="预约页按日期和方向列出班次，已预约的时间以红色标记">
+  <img src="ci/ios/media/3.3.0/iphone/02-ticket.png" width="31%" alt="乘车页显示发车时间、起终点和乘车码">
+  <img src="ci/ios/media/3.3.0/iphone/03-history.png" width="31%" alt="深色模式下的年度总结，展示预约次数、常坐班次和每月分布">
+</p>
 
-### 昼间
+## 第一次乘车
 
-<div style="display: flex; justify-content: space-between;">
-  <img src="https://github.com/user-attachments/assets/9035bbc4-48ab-4492-a75b-d103d5363b5e" width="30%" />
-  <img src="https://github.com/user-attachments/assets/d93f33ea-0e4d-4841-9a43-0ea47232c417" width="30%" />
-  <img src="https://github.com/user-attachments/assets/66d0a3f5-9a68-4203-81f2-b95bcc7d3f07" width="30%" />
-</div>
+1. **登录**　使用北大统一认证（IAAA）账号登录，按提示完成身份验证。
+2. **选班次**　在「预约」选好日期和方向。长按发车时间查看沿途站点和剩余名额，轻点时间预约。行程有变时，点按已约班次并确认取消。
+3. **出示乘车码**　发车前后 30 分钟内，打开「乘车」核对时间和起终点，上车时出示二维码。
 
-### 夜间
+打开「设置 → 预约历史」，可以按日期查找已约班次，在热力图上查看预约频率，也可以分享年度总结。
 
-<div style="display: flex; justify-content: space-between;">
-  <img src="https://github.com/user-attachments/assets/b4e97e36-46c3-4d31-bc1e-88a1d96c11f0" width="30%" />
-  <img src="https://github.com/user-attachments/assets/64a6583b-c97c-4f4e-8984-76e2b1514863" width="30%" />
-  <img src="https://github.com/user-attachments/assets/038c5346-8f7b-4986-8e7b-99acd3c5aff3" width="30%" />
-</div>
+## iPhone Duo 与 iPad
 
-### 易验丁真
+iPhone Duo 合拢时，「乘车」「预约」「设置」在外屏右侧纵向排列。展开后，左侧选日期和始发站，右侧看班次。半折时，乘车码和行程信息分居折痕两侧。
 
-点击二维码呼出仿真官方签到页面
+<p align="center">
+  <img src="ci/ios/media/3.3.0/duo/02-ticket.png" width="30%" alt="iPhone Duo 合拢外屏，乘车码右侧是纵向导航栏">
+  <img src="ci/ios/media/3.3.0/duo/01-spread.png" width="62%" alt="iPhone Duo 展开内屏，左侧为日期和始发站筛选，右侧为班次列表">
+</p>
 
+[下载 Duo 外屏演示（MP4，约 25 秒）](https://raw.githubusercontent.com/VariantConst/Marchkov-Helper/main/ci/ios/media/3.3.0/duo/preview.mp4) · [查看半折乘车码](ci/ios/media/3.3.0/duo/05-upright.png) · [浏览全部截图](ci/ios/media/3.3.0/)
 
-<img src="https://github.com/user-attachments/assets/203e26dc-decd-41cb-b3f3-bf7070f9a2e6" width="30%" />
+<details>
+<summary>查看 iPad 上的班车预约和年度总结</summary>
+
+<p align="center">
+  <img src="ci/ios/media/3.3.0/ipad/01-schedule.png" width="47%" alt="iPad 班车预约，按始发站筛选各方向班次">
+  <img src="ci/ios/media/3.3.0/ipad/03-history.png" width="47%" alt="iPad 深色模式，年度总结与常约班次、签到统计并排显示">
+</p>
+
+</details>
+
+以上为 3.3.0 版在模拟器上的截图和录屏。行程为示例，二维码无法用于乘车。
+
+## 常用设置
+
+- **乘车码亮度**　在「设置 → 乘车设置 → 二维码亮度」选择「手动」，乘车页右上角就会出现亮度按钮。点按可在系统亮度和预设乘车亮度之间切换。选择「自动」可分别设置白天和夜间亮度。
+- **自动预约**　在「乘车设置」中开启「自动预约班车」。乘车页加载后，若首个班次可预约，应用会自动提交预约。请及时取消不再需要的座位。
+- **乘车码样式**　在「乘车设置」开启「仿官方页面」后，点按乘车码即可切换显示样式。此选项默认关闭。
+- **外观**　在「设置 → 主题设置」选择浅色、深色或跟随系统。有[七种主题色](ci/ios/media/3.3.0/iphone/04-theme.png)可选，默认为红色。
+
+## 登录与反馈
+
+若提示账号或密码错误，请确认使用的是北大统一认证账号，并检查密码大小写。若提示无法连接北大统一认证（IAAA）或北大办事大厅（WProc），请尝试连接校园网，或暂时关闭 VPN 或代理后重试。
+
+通过 [GitHub Issues](https://github.com/VariantConst/Marchkov-Helper/issues) 或 [邮件](mailto:shuttle@variantconst.com) 反馈问题时，请附上设备型号、系统版本、应用版本和复现步骤。请勿提供密码、验证码或乘车码，截图前请遮住姓名和学工号。
+
+## 开发与维护
+
+Android 和 iOS 自 2.0.0 起共用 Flutter 代码。开发和排障可参考 [IAAA 与 WProc 认证流程](docs/authentication.md)、[本地数据与存储](docs/local-storage.md) 和 [Android 与 iOS 发布指南](docs/releasing.md)。
+
+旧版独立客户端已停止维护，代码保留在 [Android](https://github.com/VariantConst/Marchkov-Helper/tree/android-legacy)、[iOS](https://github.com/VariantConst/Marchkov-Helper/tree/ios-legacy) 和 [Web](https://github.com/VariantConst/Marchkov-Helper/tree/web-legacy) 分支。
