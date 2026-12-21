@@ -75,6 +75,22 @@ iOS App Store 会从 main 启动，确认标签指向本仓库 main 历史上的
 归档后检查主程序是否调用 Duo 折痕和侧边导航接口，避免旧版 SDK 跳过原生适配。Android 沿用原有依赖锁。
 升级 Flutter 依赖时用相应版本的 SDK 同步两份锁文件。
 
+## App Store 截图与预览
+
+推送正式标签前，先核对乘车、预约、历史和设置页面，更新界面有变化的截图。
+为 iPhone Duo 单独准备合拢后的侧边导航、展开后的分栏界面和半折布局，并检查预览视频。
+使用离线示例账号、虚构行程和无效测试码。用模拟器显示器原始分辨率截图，
+校验像素尺寸、方向和透明通道，避免自动化测试附件取整导致内屏图片少一个像素。
+规格见 Apple 的[截图要求](https://developer.apple.com/help/app-store-connect/reference/app-information/screenshot-specifications/)
+和[预览视频要求](https://developer.apple.com/help/app-store-connect/reference/app-information/app-preview-specifications/)。
+
+3.3.0（8）的简体中文素材在 `ci/ios/media/3.3.0/`，分为 iPhone、iPad 各 4 张和
+Duo 7 张、1 段外屏视频。受保护的 App Store media 工作流默认执行只读检查。
+准备素材与将素材关联到产品页是两个步骤。Apple 在本次等待审核期间允许上传到素材库，
+但拒绝修改产品页。需要换图时，在提交审核前完成关联和回读，核对设备分组、顺序和视频状态。
+后续版本要复核构建号、上一版的素材和每组数量，当前脚本的写入范围只覆盖 3.3.0（8）。
+不要在常规发版中自动撤回审核。
+
 ## 验证和重试
 
 - GitHub Actions 中手动选择 iOS App Store，在 main 运行默认 check 可验证签名和 Apple 只读访问。不会上传或提交审核。
