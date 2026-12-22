@@ -57,9 +57,10 @@ class _RideBoardState extends State<RideBoard> with TickerProviderStateMixin {
   late TabController _tabs;
   int _selected = 0;
 
-  void _configureTabs() {
-    _selected = 0;
+  void _configureTabs([int selected = 0]) {
+    _selected = selected;
     _tabs = TabController(
+      initialIndex: selected,
       length: widget.cards.length,
       animationDuration: const Duration(milliseconds: 260),
       vsync: this,
@@ -82,8 +83,21 @@ class _RideBoardState extends State<RideBoard> with TickerProviderStateMixin {
   void didUpdateWidget(RideBoard oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.cards.length != widget.cards.length) {
+      // The live list can insert a sold-out personal trip at the front.
+      // Keep the tab a person selected while the list was being checked.
+      var selected = 0;
+      if (_selected != 0 && _selected < oldWidget.cards.length) {
+        final previous = oldWidget.cards[_selected];
+        final match = widget.cards.indexWhere((card) =>
+            card['resource'] == previous['resource'] &&
+            card['period'] == previous['period'] &&
+            card['date'] == previous['date'] &&
+            card['departureTime'] == previous['departureTime'] &&
+            card['routeName'] == previous['routeName']);
+        if (match >= 0) selected = match;
+      }
       _tabs.dispose();
-      _configureTabs();
+      _configureTabs(selected);
     }
   }
 

@@ -371,6 +371,9 @@ class AuthService extends ChangeNotifier {
     if (!isSuccessfulWprocResponse(json)) {
       AuthStage.wproc.report(AuthResult.rejected,
           http: response.statusCode, code: json['e']);
+      if (isExpiredWprocResponse(json)) {
+        throw const AuthException.failure(AuthFailure.expired);
+      }
       throw const AuthException.failure(AuthFailure.wproc);
     }
     AuthStage.wproc
@@ -500,9 +503,12 @@ class AuthService extends ChangeNotifier {
     _loginResponse = '';
     _password = '';
     _clearPreparedLogin();
-    await _clearCredentials();
-    await (await _cookieJarFuture).deleteAll();
-    notifyListeners();
+    try {
+      await _clearCredentials();
+    } finally {
+      await (await _cookieJarFuture).deleteAll();
+      notifyListeners();
+    }
   }
 
   Future<void> _saveCredentials(String username, String password) async {
@@ -523,7 +529,9 @@ class AuthService extends ChangeNotifier {
 
   Future<void> loadCredentials() async {
     final credentials = await _credentialStorage.readCredentials();
-    if (credentials != null) {
+    if (credentials == null) {
+      _password = '';
+    } else {
       _user = User(username: credentials.username, token: '');
       _password = credentials.password;
       notifyListeners();

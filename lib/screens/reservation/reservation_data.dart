@@ -58,9 +58,9 @@ List<Departure> withBookedDepartures(
     final value = bookings[key];
     if (value is! Map) return bus;
     if (value['multiple'] == true ||
-        (scheduled[key]! > 1 &&
-            (value['time_id'] == null ||
-                value['time_id'].toString() != bus['time_id'].toString()))) {
+        (value['time_id'] == null
+            ? scheduled[key]! > 1
+            : value['time_id'].toString() != bus['time_id'].toString())) {
       return {...bus, 'unresolvedPeriod': true};
     }
     return bus;
@@ -80,8 +80,8 @@ List<Departure> withBookedDepartures(
   ];
 }
 
-/// Cached data may be shown immediately. A reservation is only changed
-/// against a successful live snapshot for the current account.
+/// A validated same-day timetable can be used to request a specific period
+/// while the live schedule and account's bookings are being checked.
 abstract interface class ScheduleSource {
   Future<ScheduleSnapshot?> cached(DateTime today);
   Future<ScheduleSnapshot> load(DateTime today);
@@ -96,12 +96,15 @@ abstract interface class ScheduleSource {
 class CampusSchedule implements ScheduleSource {
   CampusSchedule(this.auth)
       : _api = ReservationService(auth),
-        _owner = auth.username;
+        _owner = auth.username,
+        _session = auth.sessionId;
 
   final AuthProvider auth;
   final ReservationService _api;
   final String _owner;
-  bool get _active => auth.isLoggedIn && auth.username == _owner;
+  final int _session;
+  bool get _active =>
+      auth.isLoggedIn && auth.username == _owner && auth.sessionId == _session;
 
   @override
   Future<ScheduleSnapshot?> cached(DateTime today) async {
@@ -111,7 +114,10 @@ class CampusSchedule implements ScheduleSource {
     if (buses == null) return null;
     final raw = prefs.getString('cachedReservedBuses');
     final bookings = raw == null ? null : jsonDecode(raw);
-    if (bookings is Map && bookings.values.any((v) => v is! Map)) return null;
+    if (raw != null &&
+        (bookings is! Reservations || bookings.values.any((v) => v is! Map))) {
+      return null;
+    }
     return (
       buses: buses,
       bookings: bookings is Reservations ? bookings : <String, dynamic>{}
@@ -120,16 +126,22 @@ class CampusSchedule implements ScheduleSource {
 
   @override
   Future<ScheduleSnapshot> load(DateTime today) async {
+    if (!_active) throw StateError('登录状态已改变，请重新加载');
     final date = dayKey(today);
     final last = DateTime(today.year, today.month, today.day + 6);
-    final buses = requireSchedule(await _api.getAllBuses([date, dayKey(last)]));
-    final bookings = await reservations(today);
-    return (buses: buses, bookings: bookings);
+    final (buses, bookings) = await (
+      _api.getAllBuses([date, dayKey(last)]),
+      reservations(today),
+    ).wait;
+    if (!_active) throw StateError('登录状态已改变，请重新加载');
+    return (buses: requireSchedule(buses), bookings: bookings);
   }
 
   @override
-  Future<Reservations> reservations(DateTime now) async =>
-      futureBookings(await _api.fetchRecentReservations(), now);
+  Future<Reservations> reservations(DateTime now) async {
+    if (!_active) throw StateError('登录状态已改变，请重新加载');
+    return futureBookings(await _api.fetchRecentReservations(), now);
+  }
 
   @override
   Future<Map<String, dynamic>> reserve(Departure bus) {

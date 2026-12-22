@@ -30,24 +30,46 @@ class BusButton extends StatelessWidget {
     final unresolved = busData['unresolvedPeriod'] == true;
     final reserved = !unresolved && reservedBuses.containsKey(key);
     final status = buttonCooldowns[key];
-    final busy = status == 'reserving' || status == 'cancelling';
+    final busy =
+        status == 'reserving' || status == 'cancelling' || status == 'checking';
     final action = unresolved
         ? '待核对'
         : busy
-            ? (status == 'reserving' ? '预约中' : '取消中')
+            ? switch (status) {
+                'checking' => '核对中',
+                'reserving' => '预约中',
+                _ => '取消中',
+              }
             : (reserved ? '取消预约' : '预约');
-    final ink = busy
-        ? colors.primary
-        : reserved
-            ? colors.onPrimary
+    final from200 = isViaXinyanyuanFrom200(busData['route_name'].toString());
+    final captions = [
+      if (label != null) label!,
+      if (unresolved) '待核对',
+    ];
+    final selected = reserved && !busy;
+    final ink = selected
+        ? colors.onPrimary
+        : busy || from200
+            ? colors.primary
             : colors.onSurface;
+    final background = from200
+        ? Color.lerp(colors.surface, colors.primary,
+            theme.brightness == Brightness.dark ? .11 : .055)
+        : colors.surfaceContainer;
     void details() {
       HapticFeedback.selectionClick();
       showBusDetails(busData);
     }
 
     return Semantics(
-      label: "$time，${busData['route_name']}，$action",
+      label: [
+        time,
+        if (from200) origin200Label,
+        if (label == null && routeStops(busData).length == 2) '直达',
+        ...captions,
+        busData['route_name'],
+        if (!unresolved) action,
+      ].join('，'),
       hint: '长按查看班次详情',
       enabled: status == null,
       selected: reserved,
@@ -60,7 +82,7 @@ class BusButton extends StatelessWidget {
             ? colors.primaryContainer
             : reserved
                 ? colors.primary
-                : colors.surfaceContainer,
+                : background,
         borderRadius: BorderRadius.circular(13),
         clipBehavior: Clip.antiAlias,
         child: InkWell(
@@ -69,7 +91,8 @@ class BusButton extends StatelessWidget {
           child: ExcludeSemantics(
             child: Container(
               constraints: const BoxConstraints(minHeight: 46),
-              padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 3),
+              padding: EdgeInsets.symmetric(
+                  vertical: from200 ? 9 : 6, horizontal: 3),
               alignment: Alignment.center,
               child: Column(mainAxisSize: MainAxisSize.min, children: [
                 FittedBox(
@@ -92,22 +115,24 @@ class BusButton extends StatelessWidget {
                                 fontFeatures: const [
                                   FontFeature.tabularFigures()
                                 ],
-                                fontSize: busy ? 13 : 16.5,
+                                fontSize: busy ? 13 : 17,
                                 height: 1.16,
                                 letterSpacing: -.35,
                                 color: ink)),
                       ],
                     )),
-                if (label != null || unresolved) ...[
-                  const SizedBox(height: 2),
-                  Text(unresolved ? '待核对' : label!,
-                      textAlign: TextAlign.center,
-                      style: theme.textTheme.labelSmall?.copyWith(
-                          fontSize: 11,
-                          height: 1.16,
-                          color: reserved && !busy
-                              ? colors.onPrimary
-                              : colors.onSurfaceVariant)),
+                for (final caption in captions) ...[
+                  SizedBox(height: from200 ? 4 : 2),
+                  FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Text(caption,
+                        style: theme.textTheme.labelSmall?.copyWith(
+                            fontSize: from200 ? 12 : 11,
+                            height: 1.2,
+                            color: selected
+                                ? colors.onPrimary
+                                : colors.onSurfaceVariant)),
+                  ),
                 ],
               ]),
             ),

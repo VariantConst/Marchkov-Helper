@@ -1,8 +1,12 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import 'package:marchkov_helper/providers/auth_provider.dart';
 import 'package:marchkov_helper/screens/reservation/bus_button.dart';
 import 'package:marchkov_helper/screens/reservation/bus_list.dart';
 import 'package:marchkov_helper/screens/reservation/reservation_calendar.dart';
@@ -41,6 +45,19 @@ const _tomorrow = <String, dynamic>{
 };
 const _sample = <Departure>[_via, _direct, _tomorrow];
 
+// Both trips are displayed at 16:30. Target the actual direct service even
+// when the other 16:30 has moved to the 200-origin group.
+Finder _directTrip() => find.bySemanticsLabel(RegExp('^16:30，直达，新燕园校区→燕园校区'));
+
+class _Account extends AuthProvider {
+  @override
+  String get username => 'fixture';
+  @override
+  bool get isLoggedIn => true;
+  @override
+  Future<String> getLatestCookies() async => 'test-only';
+}
+
 class _Schedule implements ScheduleSource {
   DateTime now = DateTime(2026, 12, 31, 9);
   List<Departure> entries = _sample;
@@ -51,6 +68,7 @@ class _Schedule implements ScheduleSource {
   final removed = <Departure>[];
   final saved = <String, dynamic>{};
   ScheduleSnapshot? preview;
+  Completer<ScheduleSnapshot?>? slowCache;
   Completer<ScheduleSnapshot>? pending;
   Completer<Departure>? start;
   Completer<Reservations>? reconcile;
@@ -58,6 +76,7 @@ class _Schedule implements ScheduleSource {
   @override
   Future<ScheduleSnapshot?> cached(DateTime today) async {
     if (badCache) throw const FormatException();
+    if (slowCache != null) return slowCache!.future;
     return preview;
   }
 
@@ -137,6 +156,33 @@ Future<void> _show(WidgetTester t, _Schedule data,
 }
 
 void main() {
+  testWidgets('both public queries and the personal list start in one round',
+      (t) async {
+    final account = _Account();
+    addTearDown(account.dispose);
+    final calls = <String>[];
+    final gate = Completer<void>();
+    await http.runWithClient(() async {
+      final snapshot = CampusSchedule(account).load(DateTime(2026, 12, 31));
+      await t.pump();
+      expect(calls, unorderedEquals([_date, '2027-01-06', 'status=0']));
+      gate.complete();
+      await t.pump();
+      expect((await snapshot).buses, isEmpty);
+    },
+        () => MockClient((request) async {
+              final query = request.url.queryParameters;
+              calls.add(query['time'] ?? 'status=${query['status']}');
+              await gate.future;
+              return http.Response(
+                  jsonEncode({
+                    'e': 0,
+                    'd': {'list': [], 'data': []}
+                  }),
+                  200);
+            }));
+  });
+
   testWidgets(
       'the last day remains visible after folding at large type and across New Year',
       (tester) async {
@@ -211,7 +257,7 @@ void main() {
       (t) async {
     final data = _Schedule();
     await _show(t, data);
-    await t.longPress(find.text('直达'));
+    await t.longPress(_directTrip());
     await t.pumpAndSettle();
     expect(find.descendant(of: find.byType(Dialog), matching: find.text('31')),
         findsOneWidget);
@@ -265,27 +311,65 @@ void main() {
     expect(find.byIcon(Icons.check_rounded), findsNothing);
   });
 
-  testWidgets(
-      'stale preview and a failed refresh cannot mutate, retry always rechecks',
+  testWidgets('the first cached tap submits once before the fresh list arrives',
+      (t) async {
+    final data = _Schedule()
+      ..preview = (buses: _sample, bookings: const {})
+      ..pending = Completer()
+      ..start = Completer()
+      ..reconcile = Completer();
+    await _show(t, data);
+    await t.tap(_directTrip());
+    await t.tap(_directTrip());
+    await t.pump();
+    expect(data.requests, [_direct]);
+    expect(find.text('预约中'), findsOneWidget);
+    data.start!.complete(_reservation);
+    await t.pump();
+    expect(find.byIcon(Icons.check_rounded), findsOneWidget);
+    // The replica has not caught up, and the public query now omits the
+    // just-booked departure because it was the last remaining seat.
+    data.reconcile!.complete({});
+    await t.pump();
+    data.pending!
+        .complete((buses: [_via], bookings: const <String, dynamic>{}));
+    await t.pumpAndSettle();
+    expect(find.byIcon(Icons.check_rounded), findsOneWidget);
+    expect(data.reads, 1);
+    expect(data.cacheWrites, 1);
+    expect(data.removed, isEmpty);
+  });
+
+  testWidgets('a slow cache cannot delay or replace the live snapshot',
+      (t) async {
+    final data = _Schedule()..slowCache = Completer();
+    data.saved[tripKey(_direct)] = _reservation;
+    await _show(t, data);
+    expect(data.reads, 1);
+    expect(find.byIcon(Icons.check_rounded), findsOneWidget);
+    data.slowCache!
+        .complete((buses: _sample, bookings: const <String, dynamic>{}));
+    await t.pumpAndSettle();
+    expect(find.byIcon(Icons.check_rounded), findsOneWidget);
+  });
+
+  testWidgets('a failed refresh blocks cached actions until a successful retry',
       (t) async {
     final data = _Schedule()
       ..preview = (buses: _sample, bookings: const {})
       ..pending = Completer();
     await _show(t, data);
-    await t.tap(find.text('直达'));
-    await t.pump();
-    expect(data.requests, isEmpty);
     data.pending!.completeError(Exception());
     data.pending = null;
     await t.pump();
-    await t.tap(find.text('直达'));
+    await t.tap(_directTrip());
     await t.pump();
     expect(data.requests, isEmpty);
     await t.tap(find.text('重试'));
     await t.pumpAndSettle();
     expect(data.retries, 1);
     expect(data.reads, 2);
-    await t.tap(find.text('直达'));
+    await t.tap(_directTrip());
     await t.pumpAndSettle();
     expect(data.requests, [_direct]);
   });
@@ -309,19 +393,92 @@ void main() {
     expect(data.cacheWrites, 1);
   });
 
-  testWidgets('re-entering must verify fresh bookings before enabling taps',
+  testWidgets('re-entering allows booking during the background refresh',
       (t) async {
     final data = _Schedule();
     await _show(t, data);
     await _show(t, data, active: false);
     data.pending = Completer();
     await _show(t, data);
-    await t.tap(find.text('直达'));
-    expect(data.requests, isEmpty);
+    await t.tap(_directTrip());
+    expect(data.requests, [_direct]);
     data.pending!
-        .complete((buses: _sample, bookings: {tripKey(_direct): _reservation}));
+        .complete((buses: _sample, bookings: const <String, dynamic>{}));
     await t.pumpAndSettle();
     expect(find.byIcon(Icons.check_rounded), findsOneWidget);
+    expect(data.reads, 2);
+  });
+
+  testWidgets('returning during a submission still refreshes the timetable',
+      (t) async {
+    final data = _Schedule()..start = Completer();
+    await _show(t, data);
+    await t.tap(_directTrip());
+    await t.pump();
+    await _show(t, data, active: false);
+    await _show(t, data);
+    expect(data.reads, 2);
+    expect(find.text('预约中'), findsOneWidget);
+    data.start!.complete(_reservation);
+    await t.pumpAndSettle();
+    expect(data.requests, [_direct]);
+    expect(data.reads, 2);
+    expect(find.byIcon(Icons.check_rounded), findsOneWidget);
+  });
+
+  for (final changed in [false, true]) {
+    testWidgets(
+        'cached cancel opens immediately, verifies both IDs (changed=$changed)',
+        (t) async {
+      final data = _Schedule()
+        ..preview = (buses: _sample, bookings: {tripKey(_direct): _reservation})
+        ..pending = Completer();
+      await _show(t, data);
+      await t.tap(_directTrip());
+      await t.pump();
+      await t.pump(const Duration(milliseconds: 300));
+      await t.tap(find.text('取消预约'));
+      await t.pump();
+      await t.pump(const Duration(milliseconds: 300));
+      expect(find.text('核对中'), findsOneWidget);
+      expect(data.removed, isEmpty);
+      final latest = {
+        ..._reservation,
+        'hall_appointment_data_id': changed ? '903' : '902'
+      };
+      data.pending!
+          .complete((buses: _sample, bookings: {tripKey(_direct): latest}));
+      await t.pumpAndSettle();
+      expect(data.requests, isEmpty);
+      expect(data.removed, hasLength(changed ? 0 : 1));
+    });
+  }
+
+  testWidgets('lost response triggers only a fresh read, never a second POST',
+      (t) async {
+    final stale = Completer<ScheduleSnapshot>();
+    final data = _Schedule()
+      ..preview = (buses: _sample, bookings: const {})
+      ..pending = stale
+      ..start = Completer();
+    await _show(t, data);
+    await t.tap(_directTrip());
+    await t.pump();
+    data.pending = Completer();
+    data.start!.completeError(TimeoutException('response lost'));
+    await t.pump();
+    expect(data.reads, 2);
+    await t.tap(_directTrip());
+    await t.pump();
+    expect(data.requests, [_direct]);
+    data.pending!
+        .complete((buses: _sample, bookings: {tripKey(_direct): _reservation}));
+    await t.pump();
+    stale.complete((buses: _sample, bookings: const <String, dynamic>{}));
+    await t.pumpAndSettle();
+    expect(find.byIcon(Icons.check_rounded), findsOneWidget);
+    expect(data.requests, [_direct]);
+    expect(data.removed, isEmpty);
   });
 
   testWidgets('the available week follows midnight and year rollover',
@@ -441,7 +598,7 @@ void main() {
       (t) async {
     final data = _Schedule()..start = Completer();
     await _show(t, data);
-    await t.tap(find.text('直达'));
+    await t.tap(_directTrip());
     await t.pump();
     await t.pumpWidget(const SizedBox());
     data.start!.completeError(Exception('no response'));

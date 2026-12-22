@@ -9,6 +9,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:marchkov_helper/providers/auth_provider.dart';
+import 'package:marchkov_helper/repositories/auth_repository.dart';
 import 'package:marchkov_helper/providers/theme_provider.dart';
 import 'package:marchkov_helper/screens/settings/about_page.dart';
 import 'package:marchkov_helper/screens/settings/help_page.dart';
@@ -22,7 +23,14 @@ import 'package:marchkov_helper/widgets/shuttle_theme.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-class _Auth extends Fake with ChangeNotifier implements AuthProvider {
+class _OfflineRepository extends Fake implements AuthRepository {
+  @override
+  Future<void> logout() async {}
+}
+
+class _Auth extends AuthProvider {
+  _Auth() : super(repository: _OfflineRepository());
+
   Completer<void>? pending;
   int signOuts = 0;
   @override
@@ -37,6 +45,7 @@ class _Auth extends Fake with ChangeNotifier implements AuthProvider {
     signOuts++;
     username = '';
     await pending?.future;
+    await super.logout();
   }
 }
 

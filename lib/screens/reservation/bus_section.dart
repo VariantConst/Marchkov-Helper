@@ -33,7 +33,14 @@ class BusSection extends StatelessWidget {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
     final times = List.generate(3, (_) => <Departure>[]);
+    // Keep the published time and resource identity of each trip. Group the
+    // later pickups once so they cannot be mistaken for New Yanyuan departures.
+    final from200 = <Departure>[];
     for (final bus in buses) {
+      if (isViaXinyanyuanFrom200(bus['route_name'].toString())) {
+        from200.add(bus);
+        continue;
+      }
       final hour = departureAt(bus)!.hour;
       times[hour < 12
               ? 0
@@ -139,36 +146,92 @@ class BusSection extends StatelessWidget {
                               ),
                             ),
                             SizedBox(
-                                width: available,
-                                child: Wrap(
-                                  spacing: gap,
-                                  runSpacing: gap,
-                                  children: [
-                                    for (final bus in times[i])
-                                      SizedBox(
-                                          key: ValueKey(
-                                              (tripKey(bus), bus['time_id'])),
-                                          width: width,
-                                          child: BusButton(
-                                              busData: bus,
-                                              label:
-                                                  serviceLabel(bus, times[i]),
-                                              onBusCardTap: onBusCardTap,
-                                              showBusDetails: showBusDetails,
-                                              reservedBuses: reservedBuses,
-                                              buttonCooldowns:
-                                                  buttonCooldowns)),
-                                  ],
-                                )),
+                              width: available,
+                              child: _buttons(times[i], count, width, gap),
+                            ),
                           ],
                         ),
                       ),
                     ],
                   ]);
             }),
+            if (from200.isNotEmpty) ...[
+              if (from200.length < buses.length) const Divider(height: 1),
+              Padding(
+                  padding: EdgeInsets.fromLTRB(
+                      2, from200.length < buses.length ? 14 : 4, 2, 10),
+                  child: Wrap(
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      spacing: 10,
+                      runSpacing: 6,
+                      children: [
+                        Semantics(
+                            header: true,
+                            child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                spacing: 6,
+                                children: [
+                                  Icon(Icons.trip_origin_rounded,
+                                      size: 15, color: colors.primary),
+                                  Flexible(
+                                      child: Text(origin200Label,
+                                          style: theme.textTheme.titleSmall
+                                              ?.copyWith(
+                                                  color: colors.primary,
+                                                  fontWeight:
+                                                      FontWeight.w600))),
+                                ])),
+                        Text('约 $xinyanyuanPickupMinutes 分钟后到新燕园',
+                            style: theme.textTheme.bodySmall
+                                ?.copyWith(color: colors.onSurfaceVariant)),
+                      ])),
+              Padding(
+                  padding: const EdgeInsets.only(bottom: 6),
+                  child: LayoutBuilder(builder: (_, c) {
+                    const gap = 8.0;
+                    final columns =
+                        ((c.maxWidth + gap) / (scale.scale(78) + gap))
+                            .floor()
+                            .clamp(1, 4);
+                    final count = math.min(from200.length, columns);
+                    return _buttons(from200, count,
+                        (c.maxWidth - (count - 1) * gap) / count, gap);
+                  })),
+            ]
           ]),
         ),
       ),
+    );
+  }
+
+  // Let large text and period identifiers expand only their own row.
+  Widget _buttons(List<Departure> trips, int count, double width, double gap) {
+    return Column(
+      spacing: gap,
+      children: [
+        for (var start = 0; start < trips.length; start += count)
+          IntrinsicHeight(
+            child: Row(
+              spacing: gap,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                for (final bus in trips.skip(start).take(count))
+                  SizedBox(
+                    key: ValueKey((tripKey(bus), bus['time_id'])),
+                    width: width,
+                    child: BusButton(
+                      busData: bus,
+                      label: serviceLabel(bus, trips),
+                      onBusCardTap: onBusCardTap,
+                      showBusDetails: showBusDetails,
+                      reservedBuses: reservedBuses,
+                      buttonCooldowns: buttonCooldowns,
+                    ),
+                  ),
+              ],
+            ),
+          ),
+      ],
     );
   }
 }

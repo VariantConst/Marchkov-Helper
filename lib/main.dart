@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'widgets/shuttle_theme.dart';
 import 'widgets/display_division.dart';
 import 'package:flutter/material.dart';
@@ -52,6 +54,10 @@ void main() {
 class MyApp extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
+    // An automatic sign-out can happen atop any route, including dialogs or
+    // a full-screen pass after LoginPage has replaced the original home.
+    final expirations =
+        context.select<AuthProvider, int>((auth) => auth.expirationCount);
     return Consumer<ThemeProvider>(
       builder: (context, themeProvider, child) {
         final lightTheme =
@@ -59,6 +65,7 @@ class MyApp extends StatelessWidget {
         final darkTheme =
             shuttleTheme(themeProvider.selectedColor, Brightness.dark);
         return MaterialApp(
+          key: ValueKey(expirations),
           locale: const Locale('zh', 'CN'),
           supportedLocales: const [Locale('zh', 'CN')],
           localizationsDelegates: GlobalMaterialLocalizations.delegates,
@@ -115,6 +122,8 @@ class LifecycleWrapperState extends State<LifecycleWrapper>
       case AppLifecycleState.resumed:
         // 从后台恢复时，同步系统亮度
         brightnessProvider.syncWithSystemBrightness();
+        final auth = context.read<AuthProvider>();
+        if (auth.isLoggedIn) unawaited(auth.silentlyRefreshCookie());
         break;
       case AppLifecycleState.paused:
       case AppLifecycleState.detached:
@@ -150,7 +159,10 @@ class _AuthWrapperState extends State<AuthWrapper> {
           return Scaffold(body: Center(child: CircularProgressIndicator()));
         }
         final isLoggedIn = snapshot.data ?? false;
-        return isLoggedIn ? MainPage() : LoginPage();
+        return isLoggedIn
+            ? MainPage()
+            : LoginPage(
+                sessionFailure: context.read<AuthProvider>().expirationReason);
       },
     );
   }

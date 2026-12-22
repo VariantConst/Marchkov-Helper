@@ -1,6 +1,34 @@
 import 'package:flutter/material.dart';
 import 'timetable.dart';
 
+/// Keep the official departure time intact everywhere a trip is shown.
+class DepartureTime extends StatelessWidget {
+  const DepartureTime({super.key, required this.bus, required this.style});
+
+  final Departure bus;
+  final TextStyle? style;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Wrap(
+      spacing: 9,
+      runSpacing: 4,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: [
+        Text(bus['yaxis'] ?? '—',
+            style: style
+                ?.copyWith(fontFeatures: const [FontFeature.tabularFigures()])),
+        if (isViaXinyanyuanFrom200(bus['route_name'].toString()))
+          Text(origin200Label,
+              style: theme.textTheme.labelLarge?.copyWith(
+                color: theme.colorScheme.primary,
+              )),
+      ],
+    );
+  }
+}
+
 /// The sheet is informational. Do not connect these rows to the mutation
 /// callback, even if the service is already reserved.
 Future<void> showServices(BuildContext context, String title,
@@ -19,9 +47,8 @@ Future<void> showServices(BuildContext context, String title,
                 ListTile(
                   minVerticalPadding: 14,
                   contentPadding: const EdgeInsets.symmetric(horizontal: 2),
-                  title: Text(bus['yaxis'],
-                      style: theme.textTheme.titleMedium?.copyWith(
-                          fontFeatures: const [FontFeature.tabularFigures()])),
+                  title: DepartureTime(
+                      bus: bus, style: theme.textTheme.titleMedium),
                   subtitle: Text(routeStops(bus).map(shortStop).join(' → '),
                       style: theme.textTheme.bodyMedium?.copyWith(
                           color: theme.colorScheme.onSurfaceVariant)),
@@ -98,6 +125,7 @@ class BusRouteDetails extends StatelessWidget {
     final colors = theme.colorScheme;
     final date = departureAt(busData);
     final stops = routeStops(busData);
+    final hint = pickupHintForRoute(busData['route_name'].toString());
     final capacity = capacityOf(busData);
     final secondary =
         theme.textTheme.bodyMedium?.copyWith(color: colors.onSurfaceVariant);
@@ -118,15 +146,36 @@ class BusRouteDetails extends StatelessWidget {
                 spacing: 12,
                 crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
-                  Text(busData['yaxis'] ?? '—',
-                      style: theme.textTheme.headlineLarge?.copyWith(
-                          color: colors.primary,
-                          fontFeatures: const [FontFeature.tabularFigures()])),
+                  DepartureTime(
+                      bus: busData,
+                      style: theme.textTheme.headlineLarge
+                          ?.copyWith(color: colors.primary)),
                   if (date != null)
                     Text(
                         "${date.month}月${date.day}日  星期${'一二三四五六日'[date.weekday - 1]}",
                         style: secondary),
                 ]),
+            if (hint != null) ...[
+              const SizedBox(height: 12),
+              DecoratedBox(
+                decoration: BoxDecoration(
+                    color: colors.surfaceContainer,
+                    borderRadius: BorderRadius.circular(12)),
+                child: Padding(
+                  padding: const EdgeInsets.all(12),
+                  child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Icon(Icons.schedule_rounded,
+                            color: colors.primary, size: 19),
+                        const SizedBox(width: 8),
+                        Expanded(
+                            child:
+                                Text(hint, style: theme.textTheme.bodyMedium)),
+                      ]),
+                ),
+              ),
+            ],
             const SizedBox(height: 10),
             for (final (i, stop) in stops.indexed)
               IntrinsicHeight(

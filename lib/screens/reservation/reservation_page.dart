@@ -40,7 +40,8 @@ class _ReservationPageState extends State<ReservationPage>
   final _cooldowns = <String, Timer>{};
   Timer? _minute;
   Timer? _slow;
-  bool _refreshing = false;
+  Completer<void>? _sync;
+  bool get _refreshing => _sync != null;
   bool _slowNetwork = false;
   bool _stale = false;
   bool _live = false;
@@ -49,7 +50,8 @@ class _ReservationPageState extends State<ReservationPage>
   // booking. Retain those changes until the next authoritative refresh.
   final Set<String> _confirmed = {};
   int _revision = 0;
-  bool get _mutating => _operations.values.any((op) => op != 'done');
+  bool get _mutating =>
+      _operations.values.any((op) => op == 'reserving' || op == 'cancelling');
 
   @override
   void initState() {
@@ -99,6 +101,10 @@ class _ReservationPageState extends State<ReservationPage>
       _origin = null;
       if (_day.isBefore(date) || _day.difference(date).inDays > 6) _day = date;
       _live = false;
+      _buses = null;
+      _bookings = {};
+      _confirmed.clear();
+      _sync = null;
       _revision++;
     }
     _minute = Timer(
@@ -122,70 +128,79 @@ class _ReservationPageState extends State<ReservationPage>
     super.dispose();
   }
 
-  Future<void> _refresh({bool initial = false, bool retry = false}) async {
-    if (_mutating) {
-      _refreshAfterChange = true;
-      return;
+  Future<void> _preview(int revision) async {
+    try {
+      final cache = await _data.cached(_now);
+      if (!mounted || cache == null || !_refreshing || revision != _revision) {
+        return;
+      }
+      setState(() {
+        _buses = cache.buses;
+        _bookings = {...cache.bookings};
+      });
+    } catch (_) {
+      // A failed cache read cannot delay or replace the live schedule.
     }
-    if (_refreshing) return;
+  }
+
+  Future<void> _refresh({
+    bool initial = false,
+    bool retry = false,
+    bool afterChange = false,
+  }) async {
+    if (_refreshing && !afterChange) return _sync!.future;
+    final sync = Completer<void>();
+    bool current() => mounted && _sync == sync;
     final revision = ++_revision;
     setState(() {
       _live = false;
-      _refreshing = true;
+      _sync = sync;
       _slowNetwork = false;
-      _stale = false;
+      if (_buses == null) _stale = false;
     });
     _slow?.cancel();
     _slow = Timer(const Duration(seconds: 5), () {
-      if (mounted && _refreshing && revision == _revision) {
+      if (current()) {
         setState(() => _slowNetwork = true);
       }
     });
     try {
-      if (initial) {
-        try {
-          final cache = await _data.cached(_now);
-          if (!mounted) return;
-          if (cache != null && revision == _revision) {
-            setState(() {
-              _buses = cache.buses;
-              _bookings = cache.bookings;
-            });
-          }
-        } catch (_) {
-          // Discard a corrupt cache and always try the live schedule.
-        }
-      }
+      if (initial) unawaited(_preview(revision));
       if (retry) {
         final ok =
             await _data.refreshLogin().timeout(const Duration(seconds: 12));
         if (!ok) throw StateError('请重新登录');
       }
-      if (!mounted || revision != _revision) return;
+      if (!current()) return;
       final data = await _data.load(_now).timeout(const Duration(seconds: 20));
-      if (!mounted || revision != _revision) return;
+      if (!current()) return;
       setState(() {
+        // A tap supersedes only the personal snapshot. Keep the refreshed
+        // timetable without restarting the full set of requests.
         _buses = data.buses;
-        _bookings = {...data.bookings};
-        _confirmed.clear();
-        _live = true;
+        if (revision == _revision && !_mutating) {
+          _bookings = {...data.bookings};
+          _confirmed.clear();
+          _live = true;
+          _stale = false;
+        }
       });
       _persist(includeSchedule: true);
     } catch (_) {
-      if (mounted && revision == _revision) {
+      if (current() && revision == _revision) {
         setState(() {
           _stale = true;
           _live = false;
         });
       }
     } finally {
-      _slow?.cancel();
-      if (mounted) {
+      sync.complete();
+      if (current()) {
+        _slow?.cancel();
         setState(() {
-          _refreshing = false;
+          _sync = null;
           _slowNetwork = false;
         });
-        if (!_live && revision != _revision) _refresh();
       }
     }
   }
@@ -196,29 +211,76 @@ class _ReservationPageState extends State<ReservationPage>
         timetable: includeSchedule ? _buses : null).catchError((Object _) {}));
   }
 
-  Future<void> _change(Departure bus) async {
+  // A refresh can finish between drawing a button and a tap, or while the
+  // cancellation dialog is open. Never flip that tap into the other action.
+  bool _stillCurrent(Departure bus, Map<String, dynamic>? shown) {
+    if (_stale || _buses == null || !DateUtils.isSameDay(_today, _now)) {
+      return false;
+    }
+    final key = tripKey(bus);
+    final current = _bookings[key];
+    bool sameService(Departure other) =>
+        tripKey(other) == key && other['route_name'] == bus['route_name'];
+    bool samePeriod(Departure other) =>
+        other['time_id'].toString() == bus['time_id'].toString();
+    if (shown == null) {
+      return current == null &&
+          _buses!.any((other) => sameService(other) && samePeriod(other));
+    }
+    if ((!_live && !_confirmed.contains(key)) ||
+        current is! Map ||
+        current['multiple'] == true) {
+      return false;
+    }
+    for (final field in ['id', 'hall_appointment_data_id']) {
+      final id = current[field].toString();
+      if (int.tryParse(id) == null || id != shown[field].toString()) {
+        return false;
+      }
+    }
+    return withBookedDepartures(_buses!, _bookings).any((other) =>
+        sameService(other) &&
+        other['unresolvedPeriod'] != true &&
+        (other['time_id'] == null ||
+            bus['time_id'] == null ||
+            samePeriod(other)));
+  }
+
+  Future<void> _change(Departure bus, Map<String, dynamic>? booking) async {
     final key = tripKey(bus);
     if (!widget.active || _operations.containsKey(key)) return;
-    if (!_live) {
-      _message(_refreshing ? '正在核对预约，请稍候' : '请先刷新时刻表');
+    if (_stale) {
+      _message('请先刷新时刻表');
       return;
     }
     if (bus['unresolvedPeriod'] == true) {
       _message('同一时刻有多个时段，请到北大办事大厅核对预约。');
       return;
     }
-    final booking = _bookings[key];
     if (booking != null) {
-      if (!await confirmCancellation(context,
-              date: bus['abscissa'],
-              time: bus['yaxis'],
-              route: routeStops(bus).map(shortStop).join(' → ')) ||
-          !mounted ||
-          !identical(booking, _bookings[key])) {
-        return;
+      _operations[key] = 'confirming';
+      try {
+        if (!await confirmCancellation(context,
+                date: bus['abscissa'],
+                time: bus['yaxis'],
+                route: routeStops(bus).map(shortStop).join(' → ')) ||
+            !mounted ||
+            !widget.active) {
+          return;
+        }
+        // Open the dialog immediately. Only the destructive action needs
+        // the current server IDs, never rely on the cached handles alone.
+        if (!_live && _refreshing) {
+          setState(() => _operations[key] = 'checking');
+          await _sync!.future;
+        }
+      } finally {
+        if (mounted) setState(() => _operations.remove(key));
       }
     }
-    if (!mounted || !widget.active || !_live || _operations.containsKey(key)) {
+    if (!mounted || !widget.active || _operations.containsKey(key)) return;
+    if (!_stillCurrent(bus, booking)) {
+      _message('班次或预约状态已更新，请重新核对');
       return;
     }
     if (booking == null && bus['time_id'] == null) {
@@ -240,11 +302,19 @@ class _ReservationPageState extends State<ReservationPage>
         final result =
             await _data.reserve(bus).timeout(const Duration(seconds: 20));
         if (!mounted) return;
-        _bookings[key] = {...result, 'time_id': bus['time_id']};
+        _bookings[key] = {
+          ...result,
+          'time_id': bus['time_id'],
+          // The last seat may disappear from the concurrent public query.
+          'departure': <String, dynamic>{
+            for (final field in ['bus_id', 'abscissa', 'yaxis', 'route_name'])
+              field: bus[field],
+          },
+        };
         HapticFeedback.mediumImpact();
       } else {
         await _data.cancel({
-          ...booking as Map<String, dynamic>,
+          ...booking,
           for (final key in ['bus_id', 'abscissa', 'time_id', 'yaxis'])
             key: bus[key],
         }).timeout(const Duration(seconds: 20));
@@ -258,6 +328,7 @@ class _ReservationPageState extends State<ReservationPage>
     } catch (error) {
       if (!mounted) return;
       _live = false;
+      _stale = true;
       _refreshAfterChange = true;
       _message(error is TimeoutException
           ? '结果尚未确认，正在刷新预约'
@@ -279,7 +350,7 @@ class _ReservationPageState extends State<ReservationPage>
         if (!_mutating) {
           if (_refreshAfterChange) {
             _refreshAfterChange = false;
-            _refresh();
+            _refresh(afterChange: true);
           } else if (success) {
             _reconcile();
           }
@@ -301,13 +372,18 @@ class _ReservationPageState extends State<ReservationPage>
           final current = latest[key];
           if (previous is Map &&
               current is Map &&
-              previous['id'] != null &&
-              current['id'].toString() == previous['id'].toString() &&
-              previous['time_id'] != null &&
-              current['time_id'] == null) {
+              current['multiple'] != true) {
+            if (current['id'].toString() != previous['id'].toString()) {
+              // A lagging list can still contain a prior booking for the
+              // same departure after a cancellation and deliberate rebook.
+              reconciled[key] = previous;
+              continue;
+            }
             reconciled[key] = <String, dynamic>{
               ...current,
-              'time_id': previous['time_id']
+              for (final field in ['time_id', 'departure'])
+                if (current[field] == null && previous[field] != null)
+                  field: previous[field],
             };
           }
           _confirmed.remove(key);
@@ -317,7 +393,10 @@ class _ReservationPageState extends State<ReservationPage>
           reconciled.remove(key);
         }
       }
-      setState(() => _bookings = reconciled);
+      setState(() {
+        _bookings = reconciled;
+        _live = true;
+      });
       _persist();
     } catch (_) {
       // The mutation itself succeeded. Keep its confirmed result.
@@ -335,6 +414,7 @@ class _ReservationPageState extends State<ReservationPage>
   @override
   Widget build(BuildContext context) {
     final now = _now;
+    final displayed = {..._bookings};
     final rows = withBookedDepartures(_buses ?? const <Departure>[], _bookings)
         .where((b) => departureAt(b)?.isAfter(now) == true);
     final day = dayKey(_day);
@@ -412,9 +492,9 @@ class _ReservationPageState extends State<ReservationPage>
               : BusList(
                   key: ValueKey((day, origin)),
                   filteredBusList: matching,
-                  onBusCardTap: _change,
+                  onBusCardTap: (bus) => _change(bus, displayed[tripKey(bus)]),
                   showBusDetails: (bus) => showTripDetails(pane, bus),
-                  reservedBuses: _bookings,
+                  reservedBuses: displayed,
                   buttonCooldowns: _operations,
                   isRefreshing: _refreshing,
                   separatePane: MediaQuery.sizeOf(context).width >= 760,

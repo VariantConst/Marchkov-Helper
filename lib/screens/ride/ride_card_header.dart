@@ -3,11 +3,17 @@ import 'package:flutter/material.dart';
 import '../../widgets/display_division.dart';
 import '../../widgets/lakeside.dart';
 import '../../widgets/shuttle_control.dart';
+import '../reservation/timetable.dart'
+    show
+        origin200Label,
+        pickupHintForRoute,
+        shortStop,
+        splitRouteStops,
+        xinyanyuanPickupMinutes;
 import 'shuttle_art.dart';
 
 List<String> stopsFor(String route) {
-  final stops =
-      route.split('→').map((s) => s.trim()).where((s) => s.isNotEmpty).toList();
+  final stops = splitRouteStops(route);
   return stops.isEmpty ? ['班车'] : stops;
 }
 
@@ -32,6 +38,7 @@ class RideCardHeader extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context), colors = theme.colorScheme;
     final stops = stopsFor(route);
+    final pickupHint = pickupHintForRoute(route);
     final accent = codeType == '临时码' ? colors.secondary : colors.primary;
     final scale = MediaQuery.textScalerOf(context);
     final inset = compact
@@ -44,7 +51,11 @@ class RideCardHeader extends StatelessWidget {
             inset, compact ? 12 : 21, inset, compact ? 10 : 18),
         child: LayoutBuilder(builder: (context, box) {
           final generous = box.maxWidth >= 360 && !compact;
-          final room = box.maxWidth - scale.scale(generous ? 179 : 158);
+          // Give the origin label room before allocating space for the artwork.
+          final clockWidth = pickupHint == null
+              ? (generous ? 179.0 : 158.0)
+              : (generous ? 202.0 : 182.0);
+          final room = box.maxWidth - scale.scale(clockWidth);
           final art = !compact && room >= 106;
           final status = Row(mainAxisSize: MainAxisSize.min, children: [
             Icon(
@@ -80,10 +91,24 @@ class RideCardHeader extends StatelessWidget {
                         fontWeight: FontWeight.w600,
                         fontFeatures: const [FontFeature.tabularFigures()])),
                 const SizedBox(width: 7),
-                Text('发车',
-                    style: theme.textTheme.labelMedium?.copyWith(
-                        color: colors.onSurfaceVariant,
-                        fontWeight: FontWeight.w500))
+                if (pickupHint != null)
+                  Container(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+                    decoration: BoxDecoration(
+                      color: colors.primaryContainer,
+                      borderRadius: BorderRadius.circular(7),
+                    ),
+                    child: Text(origin200Label,
+                        style: theme.textTheme.labelMedium?.copyWith(
+                            color: colors.onPrimaryContainer,
+                            fontWeight: FontWeight.w600)),
+                  )
+                else
+                  Text('发车',
+                      style: theme.textTheme.labelMedium?.copyWith(
+                          color: colors.onSurfaceVariant,
+                          fontWeight: FontWeight.w500))
               ]);
           return Column(
               mainAxisSize: MainAxisSize.min,
@@ -109,7 +134,7 @@ class RideCardHeader extends StatelessWidget {
                 else
                   Row(children: [
                     Expanded(
-                        flex: 3,
+                        flex: pickupHint == null ? 3 : 4,
                         child: FittedBox(
                             alignment: Alignment.centerLeft,
                             fit: BoxFit.scaleDown,
@@ -130,9 +155,11 @@ class RideCardHeader extends StatelessWidget {
                             : 16),
                 Semantics(
                     label: route,
+                    hint: pickupHint,
                     excludeSemantics: true,
                     child: _Journey(
                       stops: stops,
+                      laterPickup: pickupHint != null,
                       vertical: expanded && !compact ||
                           scale.scale(17) * 10 + 40 > box.maxWidth,
                       compact: compact,
@@ -146,11 +173,12 @@ class RideCardHeader extends StatelessWidget {
 class _Journey extends StatelessWidget {
   const _Journey(
       {required this.stops,
+      required this.laterPickup,
       required this.vertical,
       required this.compact,
       required this.large});
   final List<String> stops;
-  final bool vertical, compact, large;
+  final bool vertical, compact, large, laterPickup;
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context), colors = theme.colorScheme;
@@ -164,11 +192,17 @@ class _Journey extends StatelessWidget {
                 ? 22
                 : 18);
     if (stops.length == 1) return Text(stops.first, style: station);
-    final via = stops.length > 2
-        ? Text('经 ${stops.sublist(1, stops.length - 1).join(' · ')}',
+    // Keep the pickup estimate on the existing stop line. The ticket time
+    // and the boarding window always refer to the actual departure.
+    final viaStops = stops.sublist(1, stops.length - 1).map((stop) =>
+        laterPickup && shortStop(stop) == '新燕园'
+            ? '新燕园（始发后约 $xinyanyuanPickupMinutes 分钟）'
+            : stop);
+    final via = viaStops.isNotEmpty
+        ? Text('经 ${viaStops.join(' · ')}',
             textAlign: vertical ? TextAlign.start : TextAlign.center,
             style: theme.textTheme.labelMedium?.copyWith(
-                fontWeight: FontWeight.w400,
+                fontWeight: laterPickup ? FontWeight.w500 : FontWeight.w400,
                 height: 1.42,
                 color: colors.onSurfaceVariant))
         : null;

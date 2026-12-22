@@ -1,10 +1,14 @@
 import 'dart:async';
-import 'dart:convert';
+import 'wproc_client.dart';
 import '../models/bus_route.dart';
+import '../models/reservation.dart';
 import 'package:http/http.dart' as http;
 import '../providers/auth_provider.dart';
 import 'package:intl/intl.dart';
 import '../utils/iaaa_response_parser.dart';
+
+bool _inWindow(DateTime start, DateTime now) =>
+    start.difference(now).abs() < rideWindowEdge;
 
 typedef _Slot = ({String resource, String date, String? period, String? time});
 
@@ -32,24 +36,37 @@ class _ReservationSession {
     return _sessions[auth] = _ReservationSession._(auth);
   }
 
-  _ReservationSession._(this._auth) : _owner = _auth.username {
+  _ReservationSession._(this._auth)
+      : _owner = _auth.username,
+        _login = _auth.sessionId {
     _auth.addListener(_observeLogin);
   }
 
   final AuthProvider _auth;
   final String _owner;
-  final _pending = <_Slot>{};
+  final int _login;
+  final _pending = <_Slot, Completer<void>>{};
   final _attempted = <_Slot>{};
-  Completer<void>? _settled;
+  // Protect a just-created reservation against another tab's stale cache.
+  // The first read may lag the POST; subsequent live snapshots also reflect
+  // changes made on the university website.
+  final _booked = <_Slot, bool>{};
+  final _reads = <(Uri, int), Future<WprocResponse>>{};
   int _revision = 0;
   bool _ended = false;
-  bool get _active => !_ended && _auth.isLoggedIn && _auth.username == _owner;
+  bool get _active =>
+      !_ended &&
+      _auth.isLoggedIn &&
+      _auth.username == _owner &&
+      _auth.sessionId == _login;
 
   void _observeLogin() {
     if (_active) return;
     _ended = true;
     _auth.removeListener(_observeLogin);
     _attempted.clear();
+    _booked.clear();
+    _reads.clear();
   }
 
   void _check() {
@@ -68,50 +85,126 @@ class _ReservationSession {
   bool allowsAuto(_Slot slot) =>
       _active && !_attempted.any((other) => _sameSlot(other, slot));
 
-  Future<T> write<T>(_Slot slot, Future<T> Function() send) async {
+  Future<T> write<T>(_Slot slot, Future<T> Function() send,
+      {required bool cancel}) async {
     _check();
-    if (_pending.any((other) => _sameSlot(other, slot))) {
+    if (_pending.keys.any((other) => _sameSlot(other, slot))) {
       throw StateError('该班次正在处理，请稍后刷新');
     }
-    _pending.add(slot);
-    _settled ??= Completer<void>();
+    if (!cancel && _booked.keys.any((other) => _sameSlot(other, slot))) {
+      throw StateError('该班次已预约，正在同步预约');
+    }
+    _pending[slot] = Completer<void>();
     _revision++;
     final today = DateTime.now().toIso8601String().split('T').first;
     _attempted.removeWhere((item) => item.date.compareTo(today) < 0);
+    _booked.removeWhere((item, _) => item.date.compareTo(today) < 0);
     if (slot.date.length == 10) _attempted.add(slot);
     try {
       final result = await send();
       _check();
+      _booked.removeWhere((other, _) => _sameSlot(other, slot));
+      if (!cancel) _booked[slot] = false;
       return result;
     } finally {
-      _pending.remove(slot);
-      if (_pending.isEmpty) {
-        _settled!.complete();
-        _settled = null;
-      }
+      _revision++;
+      _pending.remove(slot)!.complete();
     }
   }
 
-  // A caller's timeout doesn't cancel an HTTP POST. Wait for its real
-  // completion before reading. Only a GET invalidated by a write is repeated.
-  Future<T> read<T>(Future<T> Function() fetch) async {
-    while (true) {
-      _check();
-      final pending = _settled;
-      if (pending != null) {
-        await pending.future;
+  // Only concurrent reads of the same snapshot are shared. In particular
+  // never join a request sent before the current write, or retain QR data.
+  Future<WprocResponse> get(WprocClient client, Uri uri) {
+    _check();
+    final key = (uri, _revision);
+    return _reads.putIfAbsent(
+        key,
+        () => client.get(uri).whenComplete(() {
+              _reads.remove(key);
+            }));
+  }
+
+  void _reconcile(List<dynamic> rows) {
+    if (_booked.isEmpty) return;
+    final active = <_Slot>[];
+    for (final row in rows.whereType<Map>()) {
+      if (row['status'].toString() != '7' || row['resource_id'] == null) {
         continue;
       }
+      final start = DateTime.tryParse(row['appointment_tim'].toString().trim());
+      if (start == null) continue;
+      active.add((
+        resource: row['resource_id'].toString(),
+        date: DateFormat('yyyy-MM-dd').format(start),
+        time: DateFormat('HH:mm').format(start),
+        period: row['time_id']?.toString()
+      ));
+    }
+    _booked.removeWhere((slot, checked) =>
+        checked && !active.any((other) => _sameSlot(slot, other)));
+    _booked.updateAll((slot, checked) => true);
+  }
+
+  // A ride window only depends on writes inside it. The full personal list
+  // still waits for every relevant POST, including after a caller times out.
+  Future<List<dynamic>> read(Future<List<dynamic>> Function() fetch,
+      {DateTime? nearby,
+      void Function(List<dynamic>)? onUnchanged,
+      bool reconcile = false}) async {
+    DateTime? startOf(_Slot slot) =>
+        DateTime.tryParse('${slot.date} ${slot.time}');
+    bool relevant(_Slot slot) {
+      final start = startOf(slot);
+      return nearby == null || start == null || _inWindow(start, nearby);
+    }
+
+    bool inScope(dynamic row) {
+      if (nearby == null) return true;
+      final start = DateTime.parse(row['appointment_tim'].toString().trim());
+      return _inWindow(start, nearby);
+    }
+
+    while (true) {
+      _check();
       final revision = _revision;
+      final pending = _pending.entries.where((e) => relevant(e.key)).toList();
+      if (pending.isNotEmpty) {
+        // Release unaffected passes while a nearby departure is changing.
+        // Never infer availability, issue a temporary code or permit a write
+        // from this partial result. Recheck after the actual POST settles.
+        if (onUnchanged != null &&
+            pending.every((e) => startOf(e.key) != null)) {
+          final busy = pending.map((e) => e.key).toList();
+          unawaited(fetch().then((rows) {
+            if (!_active || revision != _revision) return;
+            final unchanged = rows.where(inScope).where((row) {
+              final start =
+                  DateTime.parse(row['appointment_tim'].toString().trim());
+              final resource = int.tryParse(row['resource_id'].toString());
+              return !busy.any((slot) =>
+                  startOf(slot) == start &&
+                  (resource == null || slot.resource == resource.toString()));
+            }).toList();
+            if (unchanged.isNotEmpty) onUnchanged(unchanged);
+          }).catchError((Object _) {
+            // The authoritative read below handles errors and recovery.
+          }));
+        }
+        await Future.wait(pending.map((e) => e.value.future));
+        continue;
+      }
       final value = await fetch();
       _check();
-      if (_revision == revision) return value;
+      if (_revision != revision) continue;
+      if (reconcile) _reconcile(value);
+      return nearby == null ? value : value.where(inScope).toList();
     }
   }
 }
 
 class ReservationService {
   final AuthProvider _authProvider;
+  late final _client = WprocClient(_authProvider);
   late final _session = _ReservationSession(_authProvider);
 
   ReservationService(this._authProvider);
@@ -119,106 +212,49 @@ class ReservationService {
   // Keep the session's pending-write barrier bounded even if the socket
   // hangs. Use a dedicated client per mutation so closing it never aborts
   // another departure. A timeout does not imply that the server rolled back.
-  Future<http.Response> _submit(Uri uri, Map<String, String> fields) async {
-    const limit = Duration(seconds: 18);
-    final elapsed = Stopwatch()..start();
-    final cookies = await _session.cookies().timeout(limit);
-    final remaining = limit - elapsed.elapsed;
-    if (remaining <= Duration.zero) {
-      throw TimeoutException('预约请求超时', limit);
-    }
-    final client = http.Client();
-    try {
-      return await client
-          .post(uri, headers: {'Cookie': cookies}, body: fields)
-          .timeout(remaining);
-    } finally {
-      client.close();
-    }
-  }
+  Future<Map<String, dynamic>> _submit(Uri uri, Map<String, String> fields) =>
+      _client.submit(() async {
+        const limit = Duration(seconds: 18);
+        final elapsed = Stopwatch()..start();
+        final cookies = await _session.cookies().timeout(limit);
+        final remaining = limit - elapsed.elapsed;
+        if (remaining <= Duration.zero) {
+          throw TimeoutException('预约请求超时', limit);
+        }
+        final client = http.Client();
+        try {
+          return await client
+              .post(uri, headers: {'Cookie': cookies}, body: fields)
+              .timeout(remaining);
+        } finally {
+          client.close();
+        }
+      });
 
-  // 修改现有的 http 请求方法，添加登录状态验证
-  Future<T> _authenticatedRequest<T>(
-      Future<T> Function() requestFunction) async {
-    print('开始执行请求...');
-    T result = await requestFunction();
-    print('请求执行完成');
-    return result;
-  }
+  Future<WprocResponse> _timetable(int hallId, String date) => _session.get(
+      _client,
+      Uri.https('wproc.pku.edu.cn', '/site/reservation/list-page', {
+        'hall_id': hallId.toString(),
+        'time': date,
+        'p': '1',
+        'page_size': '0',
+      }));
 
   Future<List<BusRoute>> fetchBusRoutes(int hallId, String time) async {
-    return _authenticatedRequest(() async {
-      print('开始获取班车路线...');
-      final uri =
-          Uri.parse('https://wproc.pku.edu.cn/site/reservation/list-page')
-              .replace(
-        queryParameters: {
-          'hall_id': hallId.toString(),
-          'time': time,
-          'p': '1',
-          'page_size': '0',
-        },
-      );
-
-      final response = await http.get(
-        uri,
-        headers: {
-          'Cookie': await _authProvider.getLatestCookies(),
-        },
-      );
-
-      print('班车路线请求状态码: ${response.statusCode}');
-
-      if (response.statusCode == 200) {
-        final data = json.decode(response.body);
-        if (isSuccessfulWprocResponse(data)) {
-          List<dynamic> list = data['d']['list'];
-          print('成功获取 ${list.length} 条班车路线');
-          return list
-              .map((json) => BusRoute(id: json['id'], name: json['name']))
-              .toList();
-        } else {
-          throw Exception(data['m']);
-        }
-      } else {
-        throw Exception('请求失败，状态码: ${response.statusCode}');
-      }
-    });
+    final data = (await _timetable(hallId, time)).data;
+    if (!isSuccessfulWprocResponse(data)) throw Exception(data['m']);
+    final list = data['d']['list'] as List;
+    return list
+        .map((json) => BusRoute(id: json['id'], name: json['name']))
+        .toList();
   }
 
-  Future<String> fetchReservationData(String date) async {
-    return _authenticatedRequest(() async {
-      print('开始获取预约数据，日期: $date');
-      final cookies = await _authProvider.getLatestCookies();
-      final url = Uri.parse(
-          'https://wproc.pku.edu.cn/site/reservation/list-page?hall_id=1&time=$date&p=1&page_size=0');
-
-      final response = await http.get(
-        url,
-        headers: {
-          'Cookie': cookies,
-        },
-      );
-
-      print('预约数据请求状态码: ${response.statusCode}');
-
-      if (response.statusCode == 200) {
-        print('成功获取预约数据');
-        return response.body;
-      } else {
-        throw Exception('请求失败: ${response.statusCode}');
-      }
-    });
-  }
+  Future<String> fetchReservationData(String date) async =>
+      (await _timetable(1, date)).body;
 
   Future<List<dynamic>> getAllBuses(List<String> dateStrings) async {
-    // 创建一个 Future 列表，每个 Future 都是一个 fetchReservationData 调用
-    List<Future<String>> futures = dateStrings.map((dateString) {
-      return fetchReservationData(dateString);
-    }).toList();
-
-    // 并行等待所有请求完成
-    List<String> responses = await Future.wait(futures);
+    final responses =
+        await Future.wait(dateStrings.map((date) => _timetable(1, date)));
 
     List<dynamic> allBuses = [];
 
@@ -227,7 +263,7 @@ class ReservationService {
 
     // 遍历所有的响应结果
     for (var response in responses) {
-      final data = json.decode(response);
+      final data = response.data;
 
       if (isSuccessfulWprocResponse(data)) {
         List<dynamic> list = data['d']['list'];
@@ -301,52 +337,43 @@ class ReservationService {
         (resource: resourceId, date: date, period: period, time: departureTime);
     return _session.write(slot, () async {
       final uri = Uri.parse('https://wproc.pku.edu.cn/site/reservation/launch');
-      final response = await _submit(uri, {
+      final data = await _submit(uri, {
         'resource_id': resourceId,
         'data': '[{"date": "$date", "period": $period, "sub_resource_id": 0}]',
       });
 
-      if (response.statusCode == 200) {
-        final data = json.decode(response.body);
-        if (data['m'] == '操作成功') {
-          return {
-            'id': data['d']['id'].toString(),
-            'hall_appointment_data_id':
-                data['d']['hall_appointment_data_id'].toString(),
-          };
-        } else {
-          throw Exception(data['m']);
-        }
-      } else {
-        throw Exception('请求失败，状态码: ${response.statusCode}');
+      if (!isSuccessfulWprocResponse(data) || data['m'] != '操作成功') {
+        throw Exception(data['m']);
       }
-    });
+      return {
+        'id': data['d']['id'].toString(),
+        'hall_appointment_data_id':
+            data['d']['hall_appointment_data_id'].toString(),
+      };
+    }, cancel: false);
   }
 
-  // 添加获取用户预约列表的方法
-  Future<List<dynamic>> fetchMyReservations() => _bookingList(Uri.parse(
-        'https://wproc.pku.edu.cn/site/reservation/my-list-time?p=1&page_size=0&status=2&sort_time=true&sort=asc',
-      ));
+  /// Restrict boarding reads to the displayed time window. While a write
+  /// settles, [onUnchanged] may receive confirmed bookings for other trips.
+  /// Only the returned future can authorize actions or temporary codes.
+  Future<List<dynamic>> fetchMyReservations(
+          {DateTime? nearby, void Function(List<dynamic>)? onUnchanged}) =>
+      _bookingList(
+          Uri.parse(
+            'https://wproc.pku.edu.cn/site/reservation/my-list-time?p=1&page_size=0&status=2&sort_time=true&sort=asc',
+          ),
+          nearby: nearby,
+          onUnchanged: onUnchanged);
 
-  Future<List<dynamic>> _bookingList(Uri uri) async => _session.read(() async {
-        final response = await http.get(
-          uri,
-          headers: {
-            'Cookie': await _session.cookies(),
-          },
-        );
-
-        if (response.statusCode == 200) {
-          final data = json.decode(response.body);
-          if (isSuccessfulWprocResponse(data)) {
-            return data['d']['data'];
-          } else {
-            throw Exception(data['m']);
-          }
-        } else {
-          throw Exception('请求失败，状态码: ${response.statusCode}');
-        }
-      });
+  Future<List<dynamic>> _bookingList(Uri uri,
+          {DateTime? nearby,
+          void Function(List<dynamic>)? onUnchanged,
+          bool reconcile = false}) async =>
+      _session.read(() async {
+        final data = (await _session.get(_client, uri)).data;
+        if (!isSuccessfulWprocResponse(data)) throw Exception(data['m']);
+        return data['d']['data'] as List<dynamic>;
+      }, nearby: nearby, onUnchanged: onUnchanged, reconcile: reconcile);
 
   // 添加获取二维码的方法
   Future<String> getReservationQRCode(
@@ -356,28 +383,13 @@ class ReservationService {
       '?type=0&id=$id&hall_appointment_data_id=$hallAppointmentDataId',
     );
 
-    try {
-      final response = await http.get(
-        uri,
-        headers: {
-          'Cookie': await _authProvider.getLatestCookies(),
-        },
-      );
+    return _qrCode(uri);
+  }
 
-      if (response.statusCode == 200) {
-        final data = json.decode(response.body);
-        if (isSuccessfulWprocResponse(data)) {
-          return data['d']['code'];
-        } else {
-          throw Exception(data['m']);
-        }
-      } else {
-        throw Exception('请求失败，状态码: ${response.statusCode}');
-      }
-    } catch (e) {
-      print('获取二维码时出错: $e');
-      rethrow;
-    }
+  Future<String> _qrCode(Uri uri) async {
+    final data = (await _client.get(uri)).data;
+    if (!isSuccessfulWprocResponse(data)) throw Exception(data['m']);
+    return data['d']['code'];
   }
 
   Future<String> getTempQRCode(String resourceId, String startTime) async {
@@ -385,23 +397,7 @@ class ReservationService {
       'https://wproc.pku.edu.cn/site/reservation/get-sign-qrcode?type=1&resource_id=$resourceId&text=$startTime',
     );
 
-    final response = await http.get(
-      uri,
-      headers: {
-        'Cookie': await _authProvider.getLatestCookies(),
-      },
-    );
-
-    if (response.statusCode == 200) {
-      final data = json.decode(response.body);
-      if (isSuccessfulWprocResponse(data)) {
-        return data['d']['code'];
-      } else {
-        throw Exception(data['m']);
-      }
-    } else {
-      throw Exception('请求失败，状态码: ${response.statusCode}');
-    }
+    return _qrCode(uri);
   }
 
   Future<void> cancelReservation(
@@ -421,23 +417,15 @@ class ReservationService {
     return _session.write(slot, () async {
       final uri = Uri.parse(
           'https://wproc.pku.edu.cn/site/reservation/single-time-cancel');
-      final response = await _submit(uri, {
+      final data = await _submit(uri, {
         'appointment_id': appointmentId,
         'data_id[0]': hallAppointmentDataId,
       });
 
-      if (response.statusCode == 200) {
-        final data = json.decode(response.body);
-        if (data['m'] == '操作成功') {
-          // 取消预约成功
-          return;
-        } else {
-          throw Exception(data['m']);
-        }
-      } else {
-        throw Exception('请求失败，状态码: ${response.statusCode}');
+      if (!isSuccessfulWprocResponse(data) || data['m'] != '操作成功') {
+        throw Exception(data['m']);
       }
-    });
+    }, cancel: true);
   }
 
   Future<List<dynamic>> fetchRecentReservations() async {
@@ -448,6 +436,6 @@ class ReservationService {
       'https://wproc.pku.edu.cn/site/reservation/my-list-time?p=1&page_size=0&status=0&sort_time=true&sort=desc&date_sta=$today&date_end=$endDate',
     );
 
-    return _bookingList(uri);
+    return _bookingList(uri, reconcile: true);
   }
 }

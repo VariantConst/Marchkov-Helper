@@ -7,6 +7,7 @@ import 'package:qr_flutter/qr_flutter.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../widgets/display_division.dart';
+import '../reservation/timetable.dart' show origin200Label, pickupHintForRoute;
 import 'ride_card_header.dart';
 import 'ride_button.dart';
 import 'shuttle_art.dart';
@@ -55,6 +56,7 @@ class RideCard extends StatelessWidget {
     final String time = cardState['departureTime'];
     final String route = cardState['routeName'];
     final String? data = cardState['qrCode'];
+    final loading = cardState['loading'] == true;
     final booked = kind == '乘车码';
     final codeReady =
         (booked || kind == '临时码') && data != null && data.isNotEmpty;
@@ -78,7 +80,7 @@ class RideCard extends StatelessWidget {
         locked: lockActions,
         onPressed: booked ? onCancelReservation : onMakeReservation,
       );
-    } else if (!codeReady && onRetry != null) {
+    } else if (!loading && !codeReady && onRetry != null) {
       action = OutlinedButton.icon(
         onPressed: isToggleLoading || lockActions ? null : onRetry,
         icon: isToggleLoading
@@ -99,6 +101,23 @@ class RideCard extends StatelessWidget {
             side: side,
             onTap: () => _openCode(context, data));
       }
+      if (loading) {
+        final label = kind == '核对中' ? '正在核对预约' : '正在获取$kind';
+        return SizedBox.square(
+          dimension: side,
+          child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
+            const SizedBox.square(
+              dimension: 24,
+              child: CircularProgressIndicator(strokeWidth: 2.4),
+            ),
+            const SizedBox(height: 14),
+            Text(label,
+                textAlign: TextAlign.center,
+                style: theme.textTheme.bodyMedium
+                    ?.copyWith(color: colors.onSurfaceVariant)),
+          ]),
+        );
+      }
       return Padding(
           padding:
               EdgeInsets.symmetric(horizontal: 16, vertical: compact ? 8 : 16),
@@ -111,7 +130,7 @@ class RideCard extends StatelessWidget {
             SizedBox(height: compact ? 6 : 14),
             Text(
                 canBook
-                    ? '预约后可查看乘车码'
+                    ? (isToggleLoading ? '正在预约班车' : '预约后可查看乘车码')
                     : kind == '未同步'
                         ? cardState['errorMessage'] ?? '暂时无法同步预约状态'
                         : kind == '待预约'
@@ -291,7 +310,7 @@ class RideCard extends StatelessWidget {
         }
 
         final compact = h < 528 || w < 312;
-        final codeFirst = codeReady &&
+        final codeFirst = (codeReady || loading) &&
             (h < 435 ||
                 scale.scale(16) > 21 ||
                 (stopsFor(route).length > 2 && h < 490));
@@ -557,42 +576,74 @@ class SafariStyleQRCodePage extends StatelessWidget {
               ),
             ),
           );
+          // Keep the estimate separate from the original reservation time,
+          // below the code on a phone and in the details pane on a fold.
+          final hint = pickupHintForRoute(routeName);
+          final footer = hint == null
+              ? close
+              : Column(mainAxisSize: MainAxisSize.min, children: [
+                  Text('$origin200Label · $hint',
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(
+                          color: Colors.black87, fontSize: 14, height: 1.45)),
+                  const SizedBox(height: 12),
+                  close,
+                ]);
           final fold = activeDivision(context);
           if (fold != null && fold.width > fold.height) {
             return TabletopTicket(
               code: code,
               details: details,
-              action: close,
+              action: footer,
               gap: fold.height,
             );
           }
+          // A long route at accessibility sizes can be taller than the
+          // viewport. Keep the QR in view without reducing its scan area.
+          final codeFirst = hint != null &&
+              (bounds.maxHeight < 640 ||
+                  MediaQuery.textScalerOf(context).scale(16) > 21);
           return Column(
             children: [
               Expanded(
-                child: Center(
-                  child: SingleChildScrollView(
-                    padding: const EdgeInsets.all(16),
-                    child: wide
-                        ? Row(children: [
-                            Expanded(
+                child: Padding(
+                  padding: const EdgeInsets.all(16),
+                  child: wide
+                      ? Row(children: [
+                          Expanded(
+                            child: Center(
+                              child: SingleChildScrollView(
                                 child: Column(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                  details,
-                                  const SizedBox(height: 20),
-                                  close,
-                                ])),
-                            if (fold != null) SizedBox(width: fold.width + 64),
-                            Expanded(child: Center(child: code)),
-                          ])
-                        : Column(mainAxisSize: MainAxisSize.min, children: [
-                            details,
-                            const SizedBox(height: 16),
-                            code,
-                            const SizedBox(height: 16),
-                            close,
-                          ]),
-                  ),
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    details,
+                                    const SizedBox(height: 20),
+                                    footer,
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ),
+                          if (fold != null) SizedBox(width: fold.width + 64),
+                          Expanded(
+                            child: Center(
+                                child: FittedBox(
+                                    fit: BoxFit.scaleDown, child: code)),
+                          ),
+                        ])
+                      : Center(
+                          child: SingleChildScrollView(
+                            child: Column(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  codeFirst ? code : details,
+                                  const SizedBox(height: 16),
+                                  codeFirst ? details : code,
+                                  const SizedBox(height: 16),
+                                  footer,
+                                ]),
+                          ),
+                        ),
                 ),
               ),
               if (bounds.maxHeight >= 540) _buildSafariBottomBar(context),

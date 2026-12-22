@@ -273,6 +273,8 @@ void main() {
         ),
         ('list-page', '<html>PRIVATE</html>', AuthFailure.wproc),
         ('list-page', {'e': 'E01', 'm': 'PRIVATE'}, AuthFailure.wproc),
+        ('list-page', {'e': '10042', 'm': 'PRIVATE'}, AuthFailure.expired),
+        ('list-page', {'e': 10042}, AuthFailure.expired),
       ]) {
         final flow = OfflineAuth(_testPublicKey);
         final service = flow.service();

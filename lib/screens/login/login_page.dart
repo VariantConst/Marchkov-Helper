@@ -9,6 +9,7 @@ import 'package:url_launcher/url_launcher.dart';
 import '../../providers/auth_provider.dart';
 import '../../models/auth_challenge.dart';
 import '../../models/login_feedback.dart';
+import '../../models/auth_exception.dart';
 import './username_field.dart';
 import './password_field.dart';
 import './auth_verification_dialog.dart';
@@ -18,6 +19,9 @@ import '../../widgets/error_dialog.dart';
 enum _LoginStep { idle, requesting, verifying }
 
 class LoginPage extends StatefulWidget {
+  const LoginPage({super.key, this.sessionFailure});
+  final AuthFailure? sessionFailure;
+
   @override
   LoginPageState createState() => LoginPageState();
 }
@@ -70,6 +74,15 @@ class LoginPageState extends State<LoginPage> {
   // response is ever used as widget text.
   LoginFeedback? _feedback;
   final _feedbackKey = GlobalKey();
+
+  @override
+  void initState() {
+    super.initState();
+    final failure = widget.sessionFailure;
+    if (failure != null) {
+      _feedback = LoginFeedback.fromError(AuthException.failure(failure));
+    }
+  }
 
   void _clearFeedback() {
     if (_feedback != null) setState(() => _feedback = null);
@@ -322,8 +335,8 @@ class LoginPageState extends State<LoginPage> {
   }
 
   Future<void> _openOfficialBooking() async {
-    final uri = Uri.https('process.pku.edu.cn', '/v2/reserve/special_info', {
-      'id': '4',
+    final uri = Uri.https('wproc.pku.edu.cn', '/v2/reserve/hallView', {
+      'id': '1',
     });
     try {
       if (await launchUrl(uri, mode: LaunchMode.externalApplication)) return;

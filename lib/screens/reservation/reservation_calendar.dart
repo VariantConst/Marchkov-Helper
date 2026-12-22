@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../../widgets/lakeside.dart';
+import 'bus_route_card.dart' show DepartureTime;
 import 'timetable.dart';
 
 /// Always seven local calendar dates, including today, even at month end.
@@ -309,9 +310,7 @@ class ReservedTrips extends StatelessWidget {
                   const EdgeInsets.symmetric(horizontal: 18, vertical: 7),
               leading:
                   Icon(Icons.check_circle_rounded, color: colors.secondary),
-              title: Text(bus['yaxis'],
-                  style: theme.textTheme.titleLarge?.copyWith(
-                      fontFeatures: const [FontFeature.tabularFigures()])),
+              title: DepartureTime(bus: bus, style: theme.textTheme.titleLarge),
               subtitle: Text(routeStops(bus).map(shortStop).join(' → '),
                   style: theme.textTheme.bodyMedium),
               trailing: const Icon(Icons.chevron_right_rounded),

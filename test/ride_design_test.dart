@@ -46,6 +46,9 @@ class _Service extends Fake implements ReservationService {
   final codeRequests = <String>[];
   final temporaryRequests = <String>[];
   final pending = <String, Completer<String>>{};
+  Completer<void>? scheduleGate, snapshotGate;
+  List<dynamic>? partial;
+  Map<String, dynamic> confirmation = {};
   Completer<void>? writing;
   String expectedDay = _day;
   bool unavailable = false;
@@ -56,12 +59,16 @@ class _Service extends Fake implements ReservationService {
   Future<List<dynamic>> getAllBuses(List<String> dates) async {
     schedules++;
     expectSync(dates, [expectedDay]);
+    await scheduleGate?.future;
     return buses;
   }
 
   @override
-  Future<List<dynamic>> fetchMyReservations() async {
+  Future<List<dynamic>> fetchMyReservations(
+      {DateTime? nearby, void Function(List<dynamic>)? onUnchanged}) async {
     snapshots++;
+    if (partial != null) onUnchanged?.call(partial!);
+    await snapshotGate?.future;
     if (unavailable) throw StateError('private debug detail');
     return bookings;
   }
@@ -92,7 +99,7 @@ class _Service extends Fake implements ReservationService {
       {String? departureTime}) async {
     requests.add((resourceId, date, period));
     await writing?.future;
-    return {};
+    return confirmation;
   }
 
   @override
@@ -109,6 +116,9 @@ class _Service extends Fake implements ReservationService {
 
 class _History extends Fake implements RideHistoryService {
   @override
+  Future<List<RideInfo>> cachedRideHistory() => getRideHistory();
+
+  @override
   Future<List<RideInfo>> getRideHistory() async => [
         RideInfo(
             id: 1,
@@ -116,6 +126,20 @@ class _History extends Fake implements RideHistoryService {
             resourceName: _back,
             appointmentTime: '2079-05-01 08:15'),
       ];
+}
+
+class _SlowHistory extends _History {
+  final gate = Completer<List<RideInfo>>();
+  int requests = 0;
+
+  @override
+  Future<List<RideInfo>> cachedRideHistory() async => [];
+
+  @override
+  Future<List<RideInfo>> getRideHistory() {
+    requests++;
+    return gate.future;
+  }
 }
 
 class _Screen implements AppBrightnessController {
@@ -166,6 +190,189 @@ void main() {
     SharedPreferences.setMockInitialValues({});
     service = _Service();
     data = RideData(service, _History(), clock: () => DateTime(2080, 6, 1, 8));
+  });
+
+  testWidgets(
+      'cold timetable, history and bookings overlap; each pass paints independently',
+      (t) async {
+    final history = _SlowHistory();
+    data = RideData(service, history, clock: () => DateTime(2080, 6, 1, 8));
+    service.buses = [_bus(1, '08:15'), _bus(2, '08:20')];
+    service.bookings = [_booking(1, '08:15'), _booking(2, '08:20')];
+    service.snapshotGate = Completer<void>();
+    service.scheduleGate = Completer<void>();
+    service.pending['1'] = Completer<String>();
+    service.pending['2'] = Completer<String>();
+    await t.pumpWidget(_page(data, _Screen()));
+    await t.pump();
+    expect([service.schedules, history.requests, service.snapshots], [1, 1, 1]);
+    service.scheduleGate!.complete();
+    await t.pump();
+    await t.pump();
+    expect(find.text('正在核对预约'), findsOneWidget);
+    expect(find.text('预约这班车'), findsNothing);
+    expect(service.codeRequests, isEmpty);
+    service.snapshotGate!.complete();
+    await t.pump();
+    await t.pump();
+    expect(find.text('正在获取乘车码'), findsOneWidget);
+    expect(service.codeRequests, ['1', '2']);
+    expect(find.text('同步班次'), findsNothing);
+    service.pending['1']!.complete('first-pass');
+    await t.pump();
+    await t.pump();
+    expect(find.byType(QrImageView), findsOneWidget);
+    final board = t.widget<RideBoard>(find.byType(RideBoard));
+    expect(board.cards.first['qrCode'], 'first-pass');
+    expect(board.cards.last['loading'], isTrue);
+    history.gate.completeError(StateError('history unavailable'));
+    service.pending['2']!.completeError(StateError('code unavailable'));
+    await t.pumpAndSettle();
+    final ready = t.widget<RideBoard>(find.byType(RideBoard)).cards;
+    expect(ready.first['qrCode'], 'first-pass');
+    expect(ready.last['codeType'], '未同步');
+    expect(service.requests, isEmpty);
+  });
+
+  for (final stale in [false, true]) {
+    testWidgets(
+        'booking confirmation and QR overlap, mismatched ID rejected: $stale',
+        (t) async {
+      await t.pumpWidget(_page(data, _Screen()));
+      await t.pumpAndSettle();
+      service.confirmation = {'id': '8', 'hall_appointment_data_id': '108'};
+      service.snapshotGate = Completer<void>();
+      service.bookings = [_booking(stale ? 7 : 8, '08:15')];
+      await t.tap(find.text('预约这班车'));
+      await t.pump();
+      expect(service.snapshots, 2);
+      expect(service.codeRequests, ['8']);
+      expect(find.byType(QrImageView), findsNothing);
+      service.snapshotGate!.complete();
+      await t.pumpAndSettle();
+      expect(service.codeRequests, ['8']);
+      expect(find.byType(QrImageView), stale ? findsNothing : findsOneWidget);
+      expect(find.text('取消预约'), stale ? findsNothing : findsOneWidget);
+      expect(service.requests, hasLength(1));
+    });
+  }
+
+  testWidgets(
+      'late history cannot initiate a booking while the user is touching a card',
+      (t) async {
+    SharedPreferences.setMockInitialValues({'autoReservationEnabled': true});
+    final history = _SlowHistory();
+    data = RideData(service, history, clock: () => DateTime(2080, 6, 1, 8));
+    service.buses = [_bus(1, '08:15'), _bus(2, '08:20')];
+    await t.pumpWidget(_page(data, _Screen()));
+    await t.pumpAndSettle();
+    final touch = await t.startGesture(t.getCenter(find.text('预约后可查看乘车码')));
+    history.gate.complete([]);
+    await t.pump();
+    await touch.up();
+    await t.pumpAndSettle();
+    expect(service.requests, isEmpty);
+  });
+
+  testWidgets('a later personal trip preserves the tab selected during lookup',
+      (t) async {
+    service.buses = [_bus(1, '08:15'), _bus(2, '08:20')];
+    service.snapshotGate = Completer<void>();
+    service.bookings = [_booking(8, '08:17'), _booking(2, '08:20')];
+    await t.pumpWidget(_page(data, _Screen()));
+    await t.pump();
+    await t.pump();
+    await t.tap(find.textContaining('08:20  燕园'));
+    await t.pump();
+    await t.pump(const Duration(milliseconds: 500));
+    service.snapshotGate!.complete();
+    await t.pumpAndSettle();
+    expect(find.text('08:20'), findsOneWidget);
+    expect(find.byType(QrImageView), findsOneWidget);
+    expect(service.snapshots, 1);
+  });
+
+  testWidgets('a new refresh invalidates the same departure’s old code',
+      (t) async {
+    service.bookings = [_booking(1, '08:15')];
+    final stale = service.pending['1'] = Completer<String>();
+    await t.pumpWidget(_page(data, _Screen()));
+    await t.pump();
+    service.bookings = [_booking(2, '08:15')];
+    await t.tap(find.byTooltip('刷新乘车信息'));
+    await t.pumpAndSettle();
+    stale.complete('old-pass');
+    await t.pumpAndSettle();
+    expect(service.codeRequests, ['1', '2']);
+    expect(t.widget<RideBoard>(find.byType(RideBoard)).cards.single['qrCode'],
+        'code-2');
+  });
+
+  testWidgets(
+      'partial pass is immediately usable and reused only for unchanged IDs',
+      (t) async {
+    service.partial = [_booking(1, '08:15')];
+    service.snapshotGate = Completer<void>();
+    service.bookings = [_booking(1, '08:15'), _booking(2, '08:21')];
+    await t.pumpWidget(_page(data, _Screen()));
+    await t.pump();
+    await t.pump();
+    expect(find.byType(QrImageView), findsOneWidget);
+    expect(find.text('取消预约'), findsNothing);
+    expect(service.codeRequests, ['1']);
+    service.snapshotGate!.complete();
+    await t.pumpAndSettle();
+    expect(service.codeRequests, ['1', '2']);
+    expect(service.requests, isEmpty);
+    expect(
+        t
+            .widget<RideBoard>(find.byType(RideBoard))
+            .cards
+            .map((c) => c['qrCode']),
+        ['code-2', 'code-1']);
+  });
+
+  testWidgets(
+      'removing a sold-out trip does not lose a pending pass at a new index',
+      (t) async {
+    service.bookings = [
+      {..._booking(8, '08:18'), 'resource_id': 4},
+      _booking(1, '08:15'),
+    ];
+    service.pending['1'] = Completer<String>();
+    await t.pumpWidget(_page(data, _Screen()));
+    await t.pump();
+    await t.pump();
+    await t.tap(find.text('取消预约'));
+    await t.pump();
+    await t.pump(const Duration(milliseconds: 400));
+    await t.tap(find.descendant(
+        of: find.byType(AlertDialog), matching: find.text('取消预约')));
+    await t.pump();
+    await t.pump(const Duration(milliseconds: 400));
+    service.pending['1']!.complete('other-pass');
+    await t.pumpAndSettle();
+    expect(service.cancellations, [('8', '108')]);
+    expect(t.widget<RideBoard>(find.byType(RideBoard)).cards.single['qrCode'],
+        'other-pass');
+  });
+
+  testWidgets(
+      'slow history never delays existing passes or picks a fallback auto-booking',
+      (t) async {
+    SharedPreferences.setMockInitialValues({'autoReservationEnabled': true});
+    final history = _SlowHistory();
+    data = RideData(service, history, clock: () => DateTime(2080, 6, 1, 8));
+    service.buses = [_bus(1, '08:15'), _bus(2, '08:20')];
+    service.bookings = [_booking(2, '08:20')];
+    await t.pumpWidget(_page(data, _Screen()));
+    await t.pumpAndSettle();
+    expect(t.widget<RideBoard>(find.byType(RideBoard)).cards.last['qrCode'],
+        'code-2');
+    expect(service.requests, isEmpty);
+    history.gate.completeError(StateError('offline'));
+    await t.pumpAndSettle();
+    expect(service.requests, isEmpty);
   });
 
   test(
@@ -781,7 +988,9 @@ void main() {
     await t.pumpAndSettle();
     expect(find.text('重新加载'), findsOneWidget);
     expect(service.requests, isEmpty);
-    expect(service.snapshots, 0);
+    // The personal read runs in parallel, but a broken timetable still
+    // blocks all actions, even if a booking response arrives first.
+    expect(service.snapshots, 1);
     service.buses = [];
     await t.tap(find.text('重新加载'));
     await t.pumpAndSettle();

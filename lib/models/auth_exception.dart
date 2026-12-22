@@ -9,6 +9,7 @@ const _networkHelp = '请尝试连接校园网。如果正在使用 VPN 或代�
 /// message can contain user data even when the response looks like plain text.
 enum AuthFailure {
   credentials('账号或密码错误', '请核对账号，并检查密码的大小写。', 'E01'),
+  savedCredentials('登录信息已失效', '请使用最新的 ITS 密码重新登录。'),
   account('账号校验未通过', '请核对账号是否与登录北大统一认证（IAAA）网页时使用的账号一致。', 'E07'),
   captcha('需要图形验证码', '请先在浏览器中登录北大统一认证（IAAA），完成图形验证后再回到这里登录。', 'E03'),
   code('验证码错误或已过期', '请使用最近收到的短信或邮件验证码。如果已过期，请重新获取。', 'E04'),

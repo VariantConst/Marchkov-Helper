@@ -1,130 +1,148 @@
 import 'dart:convert';
-import 'package:http/http.dart' as http;
+
 import 'package:intl/intl.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+
 import '../models/ride_info.dart';
 import '../providers/auth_provider.dart';
 import '../utils/iaaa_response_parser.dart';
+import 'wproc_client.dart';
+
+typedef _Login = ({String account, int session});
+
+class _HistoryRequest {
+  _HistoryRequest(this.login);
+  final _Login login;
+  late final Future<List<RideInfo>> result;
+}
 
 class RideHistoryService {
-  final AuthProvider _authProvider;
+  // The boarding and history pages use separate service instances. Retain a
+  // shared request only for the lifetime of this login and this fetch.
+  static final _pending = Expando<_HistoryRequest>();
+  static const _cacheKey = 'cachedRideHistory';
 
+  final AuthProvider _authProvider;
   RideHistoryService(this._authProvider);
 
-  Future<List<RideInfo>> getRideHistory() async {
-    // 检查用户是否已登录
-    if (!_authProvider.isLoggedIn) {
-      throw Exception('未找到用户凭证');
-    }
+  _Login get _login =>
+      (account: _authProvider.username, session: _authProvider.sessionId);
 
-    final account = _authProvider.username;
-    var ended = false;
-    void observeSession() {
-      if (!_authProvider.isLoggedIn || _authProvider.username != account) {
-        ended = true;
-      }
-    }
+  bool _active(_Login login) =>
+      login.account.isNotEmpty && _authProvider.isLoggedIn && _login == login;
 
-    // Sign-out invalidates the session before clearing local caches.
-    // Observe both the provider and the persisted flag. Once ended, even a
-    // subsequent sign-in to the same account must not revive this fetch.
-    _authProvider.addListener(observeSession);
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      bool current() =>
-          !ended &&
-          _authProvider.isLoggedIn &&
-          _authProvider.username == account &&
-          prefs.getBool('isLoggedIn') == true;
-      if (!current()) return [];
-      return await _loadHistory(prefs, current);
-    } finally {
-      _authProvider.removeListener(observeSession);
-    }
+  bool _current(_Login login, SharedPreferences prefs) =>
+      _active(login) &&
+      prefs.get('isLoggedIn') == true &&
+      (prefs.get('username') == null || prefs.get('username') == login.account);
+
+  /// Local ordering hint only. Never wait for the network or mutate the cache.
+  Future<List<RideInfo>> cachedRideHistory() async {
+    final login = _login;
+    if (!_active(login)) return const [];
+    final prefs = await SharedPreferences.getInstance();
+    if (!_current(login, prefs)) return const [];
+    return _getCachedRideHistory(prefs, login.account)?.rides ?? const [];
   }
 
-  Future<List<RideInfo>> _loadHistory(
-      SharedPreferences prefs, bool Function() current) async {
-    // 获取缓存的预约历史
-    final cachedHistory = _getCachedRideHistory(prefs);
-    final lastFetchDate =
-        cachedHistory?.lastFetchDate ?? DateTime.fromMillisecondsSinceEpoch(0);
-    final cachedRides = cachedHistory?.rides ?? [];
+  Future<List<RideInfo>> getRideHistory() {
+    final login = _login;
+    if (!_active(login)) return Future.error(Exception('未找到用户凭证'));
+    final previous = _pending[_authProvider];
+    if (previous != null && previous.login == login) return previous.result;
 
-    // 计算需要获取的日期范围，使用北京时间
-    final dateFormat = DateFormat('yyyy-MM-dd');
-    final today = DateTime.now();
-    final startDate = lastFetchDate.subtract(Duration(days: 1));
-    final endDate = today;
-
-    // 构建URL，只请求 status=4 和 status=5 的信息
-    final dateStringStart = dateFormat.format(startDate);
-    final dateStringEnd = dateFormat.format(endDate);
-    final urlStrings = [
-      'https://wproc.pku.edu.cn/site/reservation/my-list-time?p=1&page_size=0&status=4&sort_time=true&sort=desc&date_sta=$dateStringStart&date_end=$dateStringEnd',
-      'https://wproc.pku.edu.cn/site/reservation/my-list-time?p=1&page_size=0&status=5&sort_time=true&sort=desc&date_sta=$dateStringStart&date_end=$dateStringEnd',
-    ];
-
-    // 发起请求获取新的预约历史
-    List<RideInfo> allNewRides = [];
-    for (String url in urlStrings) {
-      final rides = await _fetchRideHistory(url);
-      if (!current()) return [];
-      allNewRides.addAll(rides);
+    final request = _HistoryRequest(login);
+    _pending[_authProvider] = request;
+    void clear() {
+      if (_pending[_authProvider] == request) _pending[_authProvider] = null;
     }
 
-    // 合并新旧数据
-    final mergedRides = _mergeRides(cachedRides, allNewRides, lastFetchDate);
+    void observeSession() {
+      if (!_active(login)) clear();
+    }
 
-    // 更新缓存
-    // Keep the final check and the preference write in the same event turn.
-    if (!current()) return [];
-    await _updateCachedRideHistory(prefs, mergedRides, today);
+    _authProvider.addListener(observeSession);
+    request.result = _fetch(request).whenComplete(() {
+      _authProvider.removeListener(observeSession);
+      clear();
+    });
+    return request.result;
+  }
 
-    return current() ? mergedRides : [];
+  Future<List<RideInfo>> _fetch(_HistoryRequest request) async {
+    final prefs = await SharedPreferences.getInstance();
+    bool current() =>
+        _pending[_authProvider] == request && _current(request.login, prefs);
+    if (!current()) return const [];
+    final account = request.login.account;
+    final cached = _getCachedRideHistory(prefs, account);
+    final lastFetch =
+        cached?.lastFetchDate ?? DateTime.fromMillisecondsSinceEpoch(0);
+    final format = DateFormat('yyyy-MM-dd');
+    final today = DateTime.now();
+    final start = format.format(lastFetch.subtract(const Duration(days: 1)));
+    final end = format.format(today);
+    try {
+      // Preserve the status merge order even if the responses arrive in reverse.
+      final pages = await Future.wait([
+        for (final status in [4, 5])
+          _fetchRideHistory(
+            'https://wproc.pku.edu.cn/site/reservation/my-list-time?p=1&page_size=0&status=$status&sort_time=true&sort=desc&date_sta=$start&date_end=$end',
+          ),
+      ]);
+      if (!current()) return const [];
+      final merged = _mergeRides(
+          cached?.rides ?? const [], pages.expand((p) => p), lastFetch);
+      // Keep the session check and preference mutation in the same event turn.
+      final history = CachedRideHistory(lastFetchDate: today, rides: merged);
+      await prefs.setString(
+          _cacheKey,
+          jsonEncode({
+            'owner': account,
+            ...history.toJson(),
+          }));
+      return current() ? merged : const [];
+    } catch (_) {
+      if (!current()) return const [];
+      rethrow;
+    }
   }
 
   Future<List<RideInfo>> _fetchRideHistory(String url) async {
-    final response = await http.get(
-      Uri.parse(url),
-      headers: {
-        'Cookie': await _authProvider.getLatestCookies(),
-      },
-    );
+    final data = (await WprocClient(_authProvider).get(Uri.parse(url))).data;
+    if (!isSuccessfulWprocResponse(data)) throw Exception(data['m']);
+    final rideData = data['d']['data'] as List;
+    return rideData.map((ride) => RideInfo.fromJson(ride)).toList();
+  }
 
-    if (response.statusCode == 200) {
-      final data = json.decode(response.body);
-      if (isSuccessfulWprocResponse(data)) {
-        List<dynamic> rideData = data['d']['data'];
-        return rideData.map((ride) {
-          return RideInfo.fromJson(ride);
-        }).toList();
-      } else {
-        throw Exception(data['m']);
+  CachedRideHistory? _getCachedRideHistory(
+      SharedPreferences prefs, String account) {
+    final data = prefs.get(_cacheKey);
+    if (data is! String) return null;
+    try {
+      final json = jsonDecode(data);
+      if (json is! Map<String, dynamic>) return null;
+      // Older installations stored the owner in the login preferences only.
+      // An explicit cache owner always takes precedence over that fallback.
+      final owner =
+          json.containsKey('owner') ? json['owner'] : prefs.get('username');
+      if (owner != account) return null;
+      final history = CachedRideHistory.fromJson(json);
+      if (history.lastFetchDate.isAfter(DateTime.now()) ||
+          history.rides
+              .any((ride) => DateTime.tryParse(ride.appointmentTime) == null)) {
+        return null;
       }
-    } else {
-      throw Exception('请求失败, 状态码: ${response.statusCode}');
+      return history;
+    } on FormatException {
+      return null;
+    } on TypeError {
+      return null;
     }
-  }
-
-  CachedRideHistory? _getCachedRideHistory(SharedPreferences prefs) {
-    final data = prefs.getString('cachedRideHistory');
-    if (data != null) {
-      return CachedRideHistory.fromJson(json.decode(data));
-    }
-    return null;
-  }
-
-  Future<void> _updateCachedRideHistory(SharedPreferences prefs,
-      List<RideInfo> rides, DateTime lastFetchDate) async {
-    final cachedHistory =
-        CachedRideHistory(lastFetchDate: lastFetchDate, rides: rides);
-    await prefs.setString(
-        'cachedRideHistory', json.encode(cachedHistory.toJson()));
   }
 
   List<RideInfo> _mergeRides(List<RideInfo> cachedRides,
-      List<RideInfo> newRides, DateTime lastFetchDate) {
+      Iterable<RideInfo> newRides, DateTime lastFetchDate) {
     // 使用字符串比较避免日期解析错误
     final lastFetchTimeString =
         DateFormat('yyyy-MM-dd HH:mm:ss').format(lastFetchDate);

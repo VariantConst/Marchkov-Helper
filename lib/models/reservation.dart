@@ -1,3 +1,6 @@
+// The boarding window includes the whole of minute 30 on either side.
+const rideWindowEdge = Duration(minutes: 31);
+
 class Reservation {
   final int id;
   final int hallAppointmentDataId;

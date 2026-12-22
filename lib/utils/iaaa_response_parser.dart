@@ -35,3 +35,6 @@ bool isSuccessfulWprocResponse(Map<String, dynamic> json) {
   final errorCode = json['e'];
   return errorCode == 0 || errorCode == '0';
 }
+
+bool isExpiredWprocResponse(Map<String, dynamic> json) =>
+    json['e'] == 10042 || json['e'] == '10042';

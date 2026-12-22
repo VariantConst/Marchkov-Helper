@@ -71,6 +71,11 @@ Future<void> _show(WidgetTester t, Widget board, Size size,
 
 void _checkCode(WidgetTester t, Rect safe) {
   final qr = find.byType(QrImageView);
+  final active = find.ancestor(of: qr, matching: find.byType(RideCard));
+  for (final label in ['200号始发', '始发后约 20 分钟', '西二旗 · 肖家河']) {
+    expect(find.descendant(of: active, matching: find.textContaining(label)),
+        findsOneWidget);
+  }
   final image = t.widget<QrImageView>(qr);
   final paint = find.descendant(
       of: qr,
@@ -78,8 +83,7 @@ void _checkCode(WidgetTester t, Rect safe) {
           (w) => w is CustomPaint && w.painter is QrPainter));
   final ink = t.getRect(paint);
   // Include the four-module quiet zone, not just the dark modules.
-  final ticket = t
-      .widget<RideCard>(find.ancestor(of: qr, matching: find.byType(RideCard)));
+  final ticket = t.widget<RideCard>(active);
   final code = QrValidator.validate(
           data: ticket.cardState['qrCode'],
           version: image.version,
@@ -98,6 +102,56 @@ void _checkCode(WidgetTester t, Rect safe) {
 }
 
 void main() {
+  testWidgets('the expanded pickup note stays outside the scan area',
+      (t) async {
+    addTearDown(t.view.reset);
+    t.view.devicePixelRatio = 1;
+    const book = Rect.fromLTRB(455.5, 0, 495.5, 669);
+    for (final (size, fold) in [
+      (const Size(320, 568), null),
+      (_inner, _hinge),
+      (const Size(951, 669), book),
+    ]) {
+      t.view.physicalSize = size;
+      await t.pumpWidget(MaterialApp(
+        home: MediaQuery(
+          data: MediaQueryData(
+            size: size,
+            textScaler: const TextScaler.linear(2.5),
+            displayFeatures: [
+              if (fold != null)
+                ui.DisplayFeature(
+                  bounds: fold,
+                  type: ui.DisplayFeatureType.fold,
+                  state: ui.DisplayFeatureState.postureHalfOpened,
+                ),
+            ],
+          ),
+          child: SafariStyleQRCodePage(
+            qrCode: 'offline',
+            routeName: _pass['routeName']!,
+            departureTime: '08:15',
+            departureDate: '2080-06-01',
+          ),
+        ),
+      ));
+      await t.pumpAndSettle();
+      final qr = find.byType(QrImageView);
+      final rect = t.getRect(qr);
+      expect(rect.size, const Size.square(250));
+      for (final edge in [Alignment.topLeft, Alignment.bottomRight]) {
+        expect(qr.hitTestable(at: edge * .98), findsOneWidget,
+            reason: '$size: $rect');
+      }
+      if (fold == book) expect(rect.left, greaterThan(book.right));
+      if (fold == _hinge) expect(rect.bottom, lessThan(_hinge.top));
+      final note = find.textContaining('预计晚约 20 分钟到达新燕园');
+      expect(note, findsOneWidget);
+      expect(t.getRect(note).overlaps(rect), isFalse);
+      expect(t.takeException(), isNull);
+    }
+  });
+
   testWidgets(
       'active ticket and scan area survive portrait fold changes and closing',
       (t) async {

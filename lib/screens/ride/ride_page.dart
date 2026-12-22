@@ -47,7 +47,8 @@ class RidePageState extends State<RidePage>
   bool _failed = false;
   bool _slow = false;
   bool _relogging = false;
-  final Set<int> _checking = {};
+  final Set<RideTicket> _checking = {};
+  bool _interacted = false;
 
   @override
   void initState() {
@@ -161,6 +162,7 @@ class RidePageState extends State<RidePage>
     _slowTimer?.cancel();
     setState(() {
       _checking.clear();
+      _interacted = false;
       _tickets = const [];
       _loading = true;
       _failed = false;
@@ -184,21 +186,25 @@ class RidePageState extends State<RidePage>
       if (!current()) return;
       final auto =
           allowAuto && (prefs.getBool('autoReservationEnabled') ?? false);
-      final trips = await _data.upcoming();
+      final board = await _data.board((preview) {
+        if (!current() || _expired(_data.now)) return;
+        setState(() => _present(preview, attempt));
+        _armBoundary(_data.now);
+      });
       if (!current() || _expired(_data.now)) return;
-      final tickets = await _data.tickets(trips, includeUnlisted: true);
-      if (!current()) return;
-      _tickets = List.of(tickets);
+      _present(board.tickets, attempt);
+      if (_expired(_data.now)) return;
       if (auto &&
           !_background &&
-          !_expired(_data.now) &&
-          tickets.isNotEmpty &&
-          tickets.first.status == TicketStatus.available &&
-          _data.allowsAutomaticReservation(tickets.first.departure)) {
-        await _changeReservation(0, cancel: false);
+          _tickets.isNotEmpty &&
+          _tickets.first.departure.listed) {
+        unawaited(_autoBook(board.preferred, attempt));
       }
     } catch (_) {
-      if (current()) _failed = true;
+      if (current()) {
+        _tickets = const [];
+        _failed = true;
+      }
     } finally {
       if (current()) {
         _slowTimer?.cancel();
@@ -209,6 +215,73 @@ class RidePageState extends State<RidePage>
         _checkWindow();
       }
     }
+  }
+
+  // If one departure is being booked on the timetable, other booked
+  // passes can arrive early. Keep a code or its pending request only for
+  // the same reservation in this exact refresh, never across refreshes.
+  void _present(List<RideTicket> next, int attempt) {
+    for (var i = 0; i < next.length; i++) {
+      final card = next[i];
+      if (!card.needsCode) continue;
+      final pass = card.reservation;
+      if (pass != null) {
+        final existing = _tickets
+            .where((t) =>
+                t.reservation?.id == pass.id &&
+                t.reservation?.hallAppointmentDataId ==
+                    pass.hallAppointmentDataId &&
+                t.departure.appointment == card.departure.appointment &&
+                t.departure.resource == card.departure.resource &&
+                t.departure.period == card.departure.period &&
+                t.departure.route == card.departure.route)
+            .firstOrNull;
+        if (existing != null) {
+          next[i] = existing;
+          continue;
+        }
+      }
+      unawaited(_loadCode(card, attempt));
+    }
+    _tickets = next;
+  }
+
+  // A refresh, another login or a removed sold-out ticket can all change
+  // what is at an index. Attach each response to the original object only.
+  Future<void> _loadCode(RideTicket pending, int attempt) async {
+    final ready = await _data.loadCode(pending);
+    if (!mounted || attempt != _attempt) return;
+    final index = _tickets.indexOf(pending);
+    if (index < 0) return;
+    _tickets[index] = ready;
+    _checkWindow();
+  }
+
+  Future<void> _autoBook(Future<Departure?> preference, int attempt) async {
+    final preferred = await preference;
+    if (!mounted ||
+        attempt != _attempt ||
+        preferred == null ||
+        _background ||
+        _interacted ||
+        _expired(_data.now)) {
+      return;
+    }
+    final index = _tickets.indexWhere((ticket) =>
+        ticket.departure.resource == preferred.resource &&
+        ticket.departure.appointment == preferred.appointment &&
+        ticket.departure.period == preferred.period);
+    if (index < 0 ||
+        _tickets[index].status != TicketStatus.available ||
+        !_data.allowsAutomaticReservation(_tickets[index].departure)) {
+      return;
+    }
+    // A live preference can differ from the cached order. Never move the
+    // list underneath a person who has started interacting with it.
+    if (index != 0) {
+      setState(() => _tickets.insert(0, _tickets.removeAt(index)));
+    }
+    await _changeReservation(0, cancel: false);
   }
 
   Future<void> _retryWithLogin() async {
@@ -225,16 +298,17 @@ class RidePageState extends State<RidePage>
   }
 
   Future<void> _check(int index) async {
+    _interacted = true;
     if (_loading ||
         index >= _tickets.length ||
         _activeWrite == index ||
-        _checking.contains(index)) {
+        _checking.contains(_tickets[index])) {
       return;
     }
     final old = _tickets[index];
-    if (old.status == TicketStatus.booked) return;
+    if (old.status == TicketStatus.booked || old.needsCode) return;
     final attempt = _attempt;
-    setState(() => _checking.add(index));
+    setState(() => _checking.add(old));
     RideTicket ticket;
     try {
       ticket = (await _data.tickets([old.departure])).single;
@@ -242,16 +316,20 @@ class RidePageState extends State<RidePage>
       ticket = RideTicket.unavailable(old.departure, '暂时无法同步预约状态');
     }
     if (mounted && attempt == _attempt) {
-      _checking.remove(index);
-      _tickets[index] = ticket;
+      _checking.remove(old);
+      final position = _tickets.indexOf(old);
+      if (position < 0) return;
+      _tickets[position] = ticket;
       _checkWindow();
     }
   }
 
   Future<void> _changeReservation(int index, {required bool cancel}) async {
-    if (_activeWrite != null ||
-        _checking.contains(index) ||
-        index >= _tickets.length) {
+    _interacted = true;
+    if (_loading ||
+        _activeWrite != null ||
+        index >= _tickets.length ||
+        _checking.contains(_tickets[index])) {
       return;
     }
     final original = _tickets[index];
@@ -293,15 +371,15 @@ class RidePageState extends State<RidePage>
     if (!mounted) return;
     setState(() {
       if (updated == null) {
-        // Pending reads still refer to positions in the old list.
-        _attempt++;
-        _checking.clear();
         _tickets.removeAt(index);
       } else {
         _tickets[index] = updated;
       }
       _activeWrite = null;
     });
+    if (updated != null && updated.needsCode) {
+      unawaited(_loadCode(updated, _attempt));
+    }
     _checkWindow();
   }
 
@@ -311,10 +389,13 @@ class RidePageState extends State<RidePage>
     final manual = _brightnessMode == BrightnessControlMode.manual;
     final brightnessOn =
         manual && context.watch<BrightnessProvider>().isFlashlightOn;
-    return RideBoard(
+    final board = RideBoard(
       clock: _clock,
-      cards: [for (final ticket in _tickets) ticket.cardState],
-      loading: _loading,
+      cards: [
+        for (final ticket in _tickets)
+          {...ticket.cardState, if (_loading) 'canCancel': false},
+      ],
+      loading: _renewPending || (_loading && _tickets.isEmpty),
       failed: _failed,
       loadingLabel: _relogging
           ? '正在刷新登录状态'
@@ -330,14 +411,26 @@ class RidePageState extends State<RidePage>
           ? () => _load(allowAuto: !_failed || _autoOnRetry)
           : null,
       onOpenSchedule: widget.onOpenSchedule,
-      onSelect: _check,
-      onRetryTicket: _check,
+      onSelect: (index) {
+        _interacted = true;
+        if (index >= _tickets.length) return;
+        final ticket = _tickets[index];
+        if (ticket.status == TicketStatus.unavailable ||
+            (ticket.status == TicketStatus.available &&
+                !ticket.departure.starts.isAfter(_data.now))) {
+          _check(index);
+        }
+      },
+      onRetryTicket: _loading ? null : _check,
       busyIndex: _activeWrite,
-      checking: _checking,
+      checking: {for (final item in _checking) _tickets.indexOf(item)},
       onMakeReservation: (index) => _changeReservation(index, cancel: false),
       onCancelReservation: (index) => _changeReservation(index, cancel: true),
       onToggleBrightness: manual ? () => _brightness.toggleFlashlight() : null,
       brightnessOn: brightnessOn,
     );
+    // A delayed automatic preference must not move a trip under a finger
+    // while someone is already swiping, pressing a button or opening a pass.
+    return Listener(onPointerDown: (_) => _interacted = true, child: board);
   }
 }

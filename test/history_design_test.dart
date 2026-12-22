@@ -67,7 +67,7 @@ List<RideInfo> _recent() => [
             route: i.isEven ? _out : _back),
     ];
 
-class _Session extends Fake with ChangeNotifier implements AuthProvider {
+class _Session extends AuthProvider {
   @override
   bool isLoggedIn = true;
   @override
@@ -87,11 +87,11 @@ class _Session extends Fake with ChangeNotifier implements AuthProvider {
   bool get observing => hasListeners;
 }
 
-http.Response _response() => http.Response.bytes(
+http.Response _response([RideInfo? sample]) => http.Response.bytes(
     utf8.encode(jsonEncode({
       'e': 0,
       'd': {
-        'data': [_samples.first.toJson()]
+        'data': [(sample ?? _samples.first).toJson()]
       }
     })),
     200,
@@ -193,6 +193,136 @@ void main() {
       final prefs = await SharedPreferences.getInstance();
       expect(prefs.getString('cachedRideHistory'), isNotNull);
       expect(session.observing, isFalse);
+    });
+
+    test('the two statuses run in parallel and pages share one refresh',
+        () async {
+      final session = _Session();
+      final service = RideHistoryService(session);
+      final release = Completer<void>();
+      final calls = <String>[];
+      await http.runWithClient(() async {
+        final boarding = service.getRideHistory();
+        final history = RideHistoryService(session).getRideHistory();
+        await Future<void>.delayed(Duration.zero);
+        expect(calls, unorderedEquals(['4', '5']));
+        // Reading the cache is independent of a pending refresh.
+        expect(await service.cachedRideHistory(), isEmpty);
+        release.complete();
+        for (final rows in await Future.wait([boarding, history])) {
+          expect(rows.single.statusName, '已签到');
+        }
+        expect((await service.cachedRideHistory()).single.statusName, '已签到');
+        expect(calls, hasLength(2));
+        await service.getRideHistory();
+        expect(calls, hasLength(4));
+      },
+          () => MockClient((request) async {
+                final status = request.url.queryParameters['status']!;
+                calls.add(status);
+                if (status == '4') await release.future;
+                // Status 5 wins when the same record appears twice, even if first back.
+                return _response(_ride(1, '2025-03-01 08:20',
+                    status: status == '4' ? '已预约' : '已签到'));
+              }));
+      expect(session.observing, isFalse);
+    });
+
+    test('a new login never joins or accepts a previous in-flight request',
+        () async {
+      final session = _Session();
+      final service = RideHistoryService(session);
+      final release = Completer<void>();
+      int requests = 0;
+      await http.runWithClient(() async {
+        final old = service.getRideHistory();
+        await Future<void>.delayed(Duration.zero);
+        expect(requests, 2);
+        session.end();
+        session.start();
+        final fresh = await service.getRideHistory();
+        expect(fresh.single.id, 2);
+        release.complete();
+        expect(await old, isEmpty);
+        expect((await service.cachedRideHistory()).single.id, 2);
+      },
+          () => MockClient((request) async {
+                if (++requests > 2) return _response(_samples[1]);
+                await release.future;
+                return _response();
+              }));
+      expect(requests, 4);
+      expect(session.observing, isFalse);
+    });
+
+    test('a failed page cannot partially replace history or block a retry',
+        () async {
+      final session = _Session();
+      final service = RideHistoryService(session);
+      int calls = 0;
+      final prefs = await SharedPreferences.getInstance();
+      await http.runWithClient(() async {
+        await service.getRideHistory();
+        final cache = prefs.getString('cachedRideHistory');
+        await expectLater(service.getRideHistory(), throwsException);
+        expect(prefs.getString('cachedRideHistory'), cache);
+        await service.getRideHistory();
+      },
+          () => MockClient((request) async {
+                if (++calls == 4) return http.Response('offline', 503);
+                return _response(calls == 3 ? _samples[1] : _samples.first);
+              }));
+      expect(calls, 6);
+      expect((await service.cachedRideHistory()).single.id, 1);
+      expect(session.observing, isFalse);
+    });
+
+    test('history cache validates ownership and migrates dated legacy rides',
+        () async {
+      final session = _Session();
+      final service = RideHistoryService(session);
+      final prefs = await SharedPreferences.getInstance();
+      final legacy = jsonEncode(CachedRideHistory(
+          lastFetchDate: DateTime(2023, 2, 1),
+          rides: [_ride(2, '2021-04-01 09:25')]).toJson());
+      await prefs.setString('cachedRideHistory', legacy);
+      expect(await service.cachedRideHistory(), isEmpty);
+      await prefs.setString('username', session.username);
+      expect((await service.cachedRideHistory()).single.id, 2);
+      expect(prefs.getString('cachedRideHistory'), legacy);
+      final result = await http.runWithClient(service.getRideHistory,
+          () => MockClient((request) async => _response()));
+      expect(result.map((ride) => ride.id), [1, 2]);
+      session.username = 'other';
+      await prefs.setString('username', 'other');
+      expect(await service.cachedRideHistory(), isEmpty);
+      final next = await http.runWithClient(service.getRideHistory,
+          () => MockClient((request) async => _response()));
+      expect(next.single.id, 1);
+      session.end();
+      expect(await service.cachedRideHistory(), isEmpty);
+    });
+
+    test('corrupt preferences do not prevent a full history refresh', () async {
+      final session = _Session();
+      final service = RideHistoryService(session);
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString('username', session.username);
+      for (final bad in [
+        '{',
+        '{"rides": []}',
+        '{"lastFetchDate":"2023-01-01","rides":42}',
+        jsonEncode(CachedRideHistory(
+            lastFetchDate: DateTime(2023), rides: [_ride(1, 'bad')]).toJson()),
+      ]) {
+        await prefs.setString('cachedRideHistory', bad);
+        expect(await service.cachedRideHistory(), isEmpty);
+        expect(prefs.getString('cachedRideHistory'), bad);
+      }
+      final result = await http.runWithClient(service.getRideHistory,
+          () => MockClient((request) async => _response()));
+      expect(result.single.id, 1);
+      expect((await service.cachedRideHistory()).single.id, 1);
     });
 
     for (final phase in [

@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
 
-import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -28,7 +27,7 @@ const _booked = {
   'resource_name': '新燕园校区→燕园校区',
 };
 
-class _User extends Fake with ChangeNotifier implements AuthProvider {
+class _User extends AuthProvider {
   String _name = 'test-user';
   Completer<String>? pendingCookie;
   @override
@@ -88,6 +87,134 @@ void main() {
     ride = RideData(service, _History(), clock: () => now);
   });
   tearDown(() => auth.dispose());
+
+  test('booking one departure releases other passes before POST completion',
+      () async {
+    final started = Completer<void>(), release = Completer<void>();
+    final preview = Completer<List<dynamic>>();
+    final other = {..._booked, 'id': 92, 'appointment_tim': '$_day 16:28'};
+    final parallel = {..._booked, 'id': 93, 'resource_id': 9};
+    var reads = 0;
+    await _offline((request) async {
+      if (request.method == 'POST') {
+        started.complete();
+        await release.future;
+        return _response();
+      }
+      reads++;
+      return _response(rows: [_booked, other, parallel]);
+    }, () async {
+      final write = timetable.reserve(_bus);
+      await started.future;
+      final board = service.fetchMyReservations(
+          nearby: now, onUnchanged: preview.complete);
+      expect(await preview.future, [other, parallel]);
+      expect(reads, 1);
+      release.complete();
+      await write;
+      expect(await board, [_booked, other, parallel]);
+      expect(reads, 2);
+    });
+  });
+
+  test('a stale partial list can never replace the final booking list',
+      () async {
+    final early = Completer<http.Response>(), release = Completer<void>();
+    final requested = Completer<void>();
+    var previews = 0;
+    await _offline((request) async {
+      if (request.method == 'POST') {
+        await release.future;
+        return _response();
+      }
+      if (!requested.isCompleted) {
+        requested.complete();
+        return early.future;
+      }
+      return _response(rows: [_booked]);
+    }, () async {
+      final write = timetable.reserve(_bus);
+      final board = service.fetchMyReservations(
+          nearby: now, onUnchanged: (_) => previews++);
+      await requested.future;
+      release.complete();
+      await write;
+      expect(await board, [_booked]);
+      early.complete(_response(rows: [
+        {..._booked, 'id': 92, 'appointment_tim': '$_day 16:28'},
+      ]));
+      await Future<void>.delayed(Duration.zero);
+      expect(previews, 0);
+    });
+  });
+
+  test('a write outside the ride window cannot hold current passes', () async {
+    final release = Completer<void>();
+    var reads = 0;
+    await _offline((request) async {
+      if (request.method == 'POST') {
+        await release.future;
+        return _response();
+      }
+      reads++;
+      return _response(rows: [
+        _booked,
+        {..._booked, 'appointment_tim': '$_day 18:30'}
+      ]);
+    }, () async {
+      final write =
+          timetable.reserve({..._bus, 'time_id': 42, 'yaxis': '18:30'});
+      expect(await service.fetchMyReservations(nearby: now), [_booked]);
+      expect(reads, 1);
+      release.complete();
+      await write;
+    });
+  });
+
+  test('concurrent list reads share only the current in-flight request',
+      () async {
+    var reads = 0;
+    await _offline((request) async {
+      reads++;
+      return _response(rows: [_booked]);
+    }, () async {
+      final other = ReservationService(auth);
+      final results = await Future.wait([
+        service.fetchMyReservations(),
+        other.fetchMyReservations(nearby: now)
+      ]);
+      expect(results, [
+        [_booked],
+        [_booked]
+      ]);
+      expect(reads, 1);
+      await other.fetchMyReservations();
+      expect(reads, 2);
+    });
+  });
+
+  test(
+      'a stale tab cannot rebook until a new live list confirms external cancellation',
+      () async {
+    var posts = 0;
+    await _offline((request) async {
+      if (request.method == 'POST') {
+        posts++;
+        return _response();
+      }
+      return _response(rows: []);
+    }, () async {
+      await timetable.reserve(_bus);
+      await expectLater(
+          service.makeReservation('4', _day, '34'), throwsStateError);
+      await timetable.reservations(now);
+      await expectLater(
+          service.makeReservation('4', _day, '34'), throwsStateError);
+      await timetable.reservations(now);
+      await service.makeReservation('4', _day, '34');
+      expect(posts, 2);
+    });
+  });
 
   for (final cancel in [false, true]) {
     testWidgets(

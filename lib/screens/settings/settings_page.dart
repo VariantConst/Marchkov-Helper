@@ -95,30 +95,7 @@ class _SettingsPageState extends State<SettingsPage> {
     final authProvider = context.read<AuthProvider>();
     final navigator = Navigator.of(context);
     try {
-      // Invalidate the session before clearing its caches. Any work still in
-      // flight can then discard stale results instead of recreating these keys.
-      try {
-        await authProvider.logout();
-      } finally {
-        final prefs = await SharedPreferences.getInstance();
-        await Future.wait([
-          for (final key in const [
-            'isLoggedIn',
-            'username',
-            'password',
-            'name',
-            'studentId',
-            'college',
-            'selectedEmoji',
-            'cachedRideHistory',
-            'cachedReservedBuses',
-            'lastDauSentDate',
-            'selected_time_range',
-            'isBrightnessEnhanced',
-          ])
-            prefs.remove(key),
-        ]);
-      }
+      await authProvider.logout();
       // A tab switch can dispose SettingsPage while the credential store is
       // still clearing. Do not leave a signed-out tab or detail page behind.
       if (!navigator.mounted) return;
